@@ -2,7 +2,7 @@
 /* Caderno EF: app de registo do professor de Educação Física.
    Os dados ficam só neste dispositivo (IndexedDB). Cópias de segurança em ficheiro JSON. */
 
-const VERSAO_APP = '0.3.0';
+const VERSAO_APP = '0.4.0';
 const DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 const ESTADOS = ['P', 'F', 'FJ', 'D'];
@@ -181,6 +181,7 @@ function ligarImportacao() {
       const novo = JSON.parse(await f.text());
       if (!Array.isArray(novo.turmas)) throw new Error('Ficheiro sem turmas');
       D = normalizar(novo);
+      preencherAulasPassadas();
       await BD.escrever(D);
       if (navigator.storage?.persist) navigator.storage.persist();
       location.hash = '#/'; encaminhar();
@@ -188,7 +189,7 @@ function ligarImportacao() {
   });
 }
 function normalizar(x) {
-  x.config = Object.assign({ afericao: '2026-10-01', ultimaCopia: null }, x.config || {});
+  x.config = Object.assign({ afericao: '2026-10-01', ultimaCopia: null, presencaAuto: true }, x.config || {});
   for (const t of x.turmas) {
     t.aval ||= {}; t.aval['1'] ||= {}; t.aval['2'] ||= {};
     for (const k of ['1', '2']) { const v = t.aval[k]; v.mod ||= {}; v.emp ||= {}; v.conh ||= {}; v.final ||= {}; }
@@ -312,6 +313,7 @@ function ecraAula(ecra, tid, dia) {
   const progs = a.sumario ? (D.modalidades[a.sumario] || []) : [];
   let h = `<div class="cartao"><div class="forte">${esc(t.nome)} · ${esc(t.disciplina)}</div>
     <div class="peq">${esc(dataLonga(dia))}${slot ? ` · ${slot.inicio}–${slot.fim} · ${esc(slot.sala)}` : ''} · ${a.sem}.º semestre · aula n.º ${a.n}</div>
+    ${a.auto ? '<p><span class="etiqueta aviso">Presenças preenchidas automaticamente (todos presentes)</span></p>' : ''}
     <label for="sumario">Sumário</label>
     <select id="sumario"><option value="">—</option>${[...new Set([...mods, a.sumario].filter(Boolean))].map(m => `<option ${m === a.sumario ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select>
     ${progs.length || a.progressao ? `<label for="progressao">Progressão</label><select id="progressao"><option value="">—</option>${[...new Set([...progs, a.progressao].filter(Boolean))].map(p => `<option ${p === a.progressao ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select>` : ''}
@@ -345,6 +347,7 @@ function ecraAula(ecra, tid, dia) {
       const p = (t.presencas[dia] ||= {});
       const r = (p[aid] ||= {});
       r.e = r.e === e.target.dataset.e ? undefined : e.target.dataset.e;
+      delete a.auto;
       if (!r.e && !r.oc?.length && !r.nota) delete p[aid];
       guardar(); desenharLista();
     } else if (e.target.matches('.oc')) {
@@ -495,6 +498,10 @@ function ecraDefinicoes(ecra) {
     <h2>Excel</h2>
     <div class="cartao"><p class="peq">Um ficheiro Excel por turma, com presenças, ocorrências, FITescola, avaliação e alunos.</p>
       <div class="botoes">${D.turmas.map(t => `<button data-exp="${t.id}">${esc(t.nome)} · ${esc({ 'Educação Física': 'EF', 'Oficina': 'Oficina', 'Cidadania e Desenvolvimento': 'Cidadania' }[t.disciplina] || t.disciplina)}</button>`).join('')}</div></div>
+    <h2>Presenças</h2>
+    <div class="cartao"><label style="display:flex;gap:10px;align-items:center;color:var(--texto)"><input type="checkbox" id="pres-auto" style="width:auto" ${D.config.presencaAuto ? 'checked' : ''}>
+      Quando uma aula passa sem registo, marcar todos os alunos como presentes</label>
+      <p class="peq">Só se aplica a aulas sem nenhuma presença marcada. Podes corrigir depois na aula.</p></div>
     <h2>Avaliação</h2>
     <div class="cartao"><label for="afericao">Data de aferição da idade (FITescola)</label><input type="date" id="afericao" value="${esc(D.config.afericao)}"></div>
     <h2>Instalar</h2>
@@ -517,6 +524,7 @@ function ecraDefinicoes(ecra) {
     } catch (err) { $('#msg').textContent = 'Não foi possível ler o ficheiro: ' + err.message; }
   };
   ecra.querySelectorAll('[data-exp]').forEach(b => b.onclick = async () => { b.disabled = true; try { await exportarExcel(turma(b.dataset.exp)); } catch (e) { $('#msg').textContent = 'Erro: ' + e.message; } b.disabled = false; });
+  $('#pres-auto').onchange = e => { D.config.presencaAuto = e.target.checked; if (e.target.checked) preencherAulasPassadas(); guardar(); };
   $('#afericao').onchange = e => { if (e.target.value) { D.config.afericao = e.target.value; guardar(); } };
   $('#instalar').onclick = async () => { if (pedidoInstalacao) { pedidoInstalacao.prompt(); pedidoInstalacao = null; } };
   $('#apagar').onclick = () => confirmar('Apagar todos os dados deste dispositivo? Exporta primeiro uma cópia.', async () => {
@@ -755,9 +763,26 @@ async function exportarExcel(t) {
   await entregarFicheiro(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${curto}_${t.nome.replace(/[^0-9A-Za-z]/g, '')}_${hojeISO()}.xlsx`);
 }
 
+/* ---------- aulas passadas sem registo: todos presentes ---------- */
+function preencherAulasPassadas() {
+  if (!D || !D.config.presencaAuto) return 0;
+  const hoje = hojeISO(); let n = 0;
+  for (const t of D.turmas) for (const a of t.aulas) {
+    if (a.data >= hoje) continue;
+    const p = t.presencas[a.data];
+    if (p && Object.values(p).some(r => r.e)) continue;
+    const reg = (t.presencas[a.data] ||= {});
+    for (const al of alunosAtivos(t)) { const r = (reg[al.id] ||= {}); r.e = 'P'; }
+    a.auto = true; n++;
+  }
+  return n;
+}
+
 /* ---------- arranque ---------- */
 (async () => {
   try { const v = await BD.ler(); D = v ? normalizar(v) : null; } catch (e) { console.error(e); }
+  if (preencherAulasPassadas()) guardar();
   encaminhar();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && preencherAulasPassadas()) { guardar(); encaminhar(); } });
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(console.error);
 })();
