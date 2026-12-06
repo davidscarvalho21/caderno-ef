@@ -2,7 +2,7 @@
 /* Caderno EF: app de registo do professor de Educação Física.
    Os dados ficam só neste dispositivo (IndexedDB). Cópias de segurança em ficheiro JSON. */
 
-const VERSAO_APP = '0.1.0';
+const VERSAO_APP = '0.2.0';
 const DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 const ESTADOS = ['P', 'F', 'FJ', 'D'];
@@ -154,6 +154,9 @@ function encaminhar() {
   if (r === 'aula') { marcarMenu('hoje'); return ecraAula(ecra, a1, a2); }
   if (r === 'aluno') { marcarMenu('turmas'); return ecraAluno(ecra, a1); }
   if (r === 'fit') { marcarMenu('turmas'); return ecraFIT(ecra, a1, a2 || '1'); }
+  if (r === 'aval') { marcarMenu('turmas'); return ecraAvaliacao(ecra, a1, a2 || String(semestreDe(hojeISO()))); }
+  if (r === 'mod') { marcarMenu('turmas'); return ecraModalidade(ecra, a1, a2, partes[3]); }
+  if (r === 'testes') { marcarMenu('testes'); return ecraTestes(ecra); }
   if (r === 'definicoes') { marcarMenu('definicoes'); return ecraDefinicoes(ecra); }
   marcarMenu('hoje');
   ecraHoje(ecra, r === 'dia' ? a1 : hojeISO());
@@ -187,6 +190,8 @@ function ligarImportacao() {
 function normalizar(x) {
   x.config = Object.assign({ afericao: '2026-10-01', ultimaCopia: null }, x.config || {});
   for (const t of x.turmas) {
+    t.aval ||= {}; t.aval['1'] ||= {}; t.aval['2'] ||= {};
+    for (const k of ['1', '2']) { const v = t.aval[k]; v.mod ||= {}; v.emp ||= {}; v.conh ||= {}; v.final ||= {}; }
     t.presencas ||= {}; t.fit ||= { 1: {}, 2: {} }; t.fit['1'] ||= {}; t.fit['2'] ||= {};
     aulasOrdenadas(t);
   }
@@ -258,7 +263,7 @@ function ecraTurma(ecra, tid, sep) {
   let h = `<div class="separadores">
     <a href="#/turma/${t.id}/aulas" class="${sep === 'aulas' ? 'ativo' : ''}">Aulas</a>
     <a href="#/turma/${t.id}/alunos" class="${sep === 'alunos' ? 'ativo' : ''}">Alunos</a>
-    ${ehEF ? `<a href="#/fit/${t.id}/1">FITescola</a>` : ''}</div>`;
+    ${ehEF ? `<a href="#/fit/${t.id}/1">FITescola</a><a href="#/aval/${t.id}">Avaliação</a>` : ''}</div>`;
   if (sep === 'alunos') {
     h += '<div class="cartao">';
     for (const a of alunosAtivos(t)) {
@@ -437,7 +442,7 @@ function ecraFIT(ecra, tid, sem) {
   definirTopo(`${t.nome} · FITescola`, true);
   const campos = [['vaivem', 'Vaivém'], ['abdominais', 'Abdom.'], ['impulsao', 'Impulsão'], ['velocidade', 'Vel. 40 m'], ['flexD', 'Flex. D'], ['flexE', 'Flex. E']];
   let h = `<div class="separadores"><a href="#/turma/${t.id}/aulas">Aulas</a><a href="#/turma/${t.id}/alunos">Alunos</a>
-    <a href="#/fit/${t.id}/1" class="${sem === '1' ? 'ativo' : ''}">FIT 1.º sem.</a><a href="#/fit/${t.id}/2" class="${sem === '2' ? 'ativo' : ''}">FIT 2.º sem.</a></div>
+    <a href="#/fit/${t.id}/1" class="${sem === '1' ? 'ativo' : ''}">FIT 1.º sem.</a><a href="#/fit/${t.id}/2" class="${sem === '2' ? 'ativo' : ''}">FIT 2.º sem.</a><a href="#/aval/${t.id}">Avaliação</a></div>
     <p class="peq">Idade calculada a ${esc(dataCurta(D.config.afericao))} ${data(D.config.afericao).getFullYear()}. O nível segue os critérios: n.º de testes na Zona Saudável. A flexibilidade conta o pior dos dois lados.</p>
     <div class="tabela"><table><thead><tr><th>N.º</th><th>Aluno</th>${campos.map(c => `<th>${c[1]}</th>`).join('')}<th>Nível</th></tr></thead><tbody>`;
   for (const a of alunosAtivos(t)) {
@@ -514,6 +519,145 @@ function ecraDefinicoes(ecra) {
   $('#apagar').onclick = () => confirmar('Apagar todos os dados deste dispositivo? Exporta primeiro uma cópia.', async () => {
     await BD.escrever(null); D = null; location.hash = '#/'; encaminhar();
   });
+}
+
+/* ---------- avaliação (critérios 7.º ano: AF 70%, FIT 15%, empenho AptF 10%, conhecimentos 5%) ---------- */
+const PESOS = { af: 0.70, fit: 0.15, emp: 0.10, conh: 0.05 };
+function nivelDePct(p) { if (p == null || p === '') return null; return p >= 90 ? 5 : p >= 70 ? 4 : p >= 50 ? 3 : p >= 20 ? 2 : 1; }
+function mediaMod(v) { const n = (v || []).filter(x => x); return n.length ? n.reduce((a, b) => a + b, 0) / n.length : null; }
+function resumoAval(t, a, sem) {
+  const av = t.aval[sem];
+  const medias = Object.entries(av.mod).map(([m, porAluno]) => [m, mediaMod(porAluno[a.id])]).filter(([, x]) => x != null);
+  const af = medias.length ? medias.reduce((s, [, x]) => s + x, 0) / medias.length : null;
+  const materias = medias.filter(([, x]) => x >= 3).length;
+  const fit = resumoFIT(t, a, sem).nivel;
+  const emp = av.emp[a.id] ?? null;
+  const conh = nivelDePct(av.conh[a.id]);
+  const partes = [[af, PESOS.af], [fit, PESOS.fit], [emp, PESOS.emp], [conh, PESOS.conh]].filter(([v]) => v != null);
+  const peso = partes.reduce((s, [, w]) => s + w, 0);
+  const valor = peso ? partes.reduce((s, [v, w]) => s + v * w, 0) / peso : null;
+  return { af, materias, fit, emp, conh, valor, completa: partes.length === 4, proposta: valor == null ? null : Math.min(5, Math.max(1, Math.floor(valor + 0.5))), final: av.final[a.id] ?? null };
+}
+const f1 = x => x == null ? '—' : x.toFixed(1).replace('.', ',');
+
+function ecraAvaliacao(ecra, tid, sem) {
+  const t = turma(tid); if (!t) { location.hash = '#/turmas'; return; }
+  definirTopo(`${t.nome} · Avaliação`, true);
+  const av = t.aval[sem];
+  const alunos = alunosAtivos(t);
+  let h = `<div class="separadores"><a href="#/turma/${t.id}/aulas">Aulas</a><a href="#/turma/${t.id}/alunos">Alunos</a><a href="#/fit/${t.id}/${sem}">FITescola</a>
+    <a href="#/aval/${t.id}/1" class="${sem === '1' ? 'ativo' : ''}">Avaliação 1.º sem.</a><a href="#/aval/${t.id}/2" class="${sem === '2' ? 'ativo' : ''}">Avaliação 2.º sem.</a></div>`;
+  h += `<h2>Atividades físicas (70%)</h2><div class="grelha2">`;
+  for (const m of Object.keys(CRITERIOS_MOD)) {
+    const n = alunos.filter(a => mediaMod(av.mod[m]?.[a.id]) != null).length;
+    h += `<a class="cartao" href="#/mod/${t.id}/${sem}/${encodeURIComponent(m)}"><div class="linha"><div class="cresce forte">${esc(m)}</div>
+      ${n ? `<span class="etiqueta ${n >= alunos.length ? 'bom' : 'aviso'}">${n}/${alunos.length}</span>` : '<span class="peq">por avaliar</span>'}</div></a>`;
+  }
+  h += `</div><h2>Proposta de nível</h2>
+    <p class="peq">AF: média das matérias avaliadas (1–5). FIT: n.º de testes na Zona Saudável. Empenho: exercícios de aptidão física (10%). Conhecimentos: % do teste convertida em nível. Sem todos os dados, a proposta usa só as partes já avaliadas (marcada com *).</p>
+    <div class="tabela"><table><thead><tr><th>N.º</th><th>Aluno</th><th>AF</th><th>Matérias ≥3</th><th>FIT</th><th>Empenho</th><th>Conh. %</th><th>Proposta</th><th>Final</th></tr></thead><tbody>`;
+  for (const a of alunos) {
+    h += `<tr data-aid="${a.id}"><td>${a.n}</td><td class="nomecel"><a href="#/aluno/${a.id}" style="color:inherit">${esc(nomeCurto(a.nome))}</a></td>
+      <td data-c="af"></td><td data-c="mat"></td><td data-c="fit"></td>
+      <td><select data-k="emp" style="width:64px"><option value=""></option>${[1, 2, 3, 4, 5].map(n => `<option ${av.emp[a.id] === n ? 'selected' : ''}>${n}</option>`).join('')}</select></td>
+      <td><input data-k="conh" inputmode="decimal" value="${av.conh[a.id] ?? ''}"><span class="z" data-c="conhn"></span></td>
+      <td class="forte" data-c="prop"></td>
+      <td><select data-k="final" style="width:64px"><option value=""></option>${[1, 2, 3, 4, 5].map(n => `<option ${av.final[a.id] === n ? 'selected' : ''}>${n}</option>`).join('')}</select></td></tr>`;
+  }
+  h += '</tbody></table></div>';
+  ecra.innerHTML = h;
+  const atualizar = tr => {
+    const [, a] = aluno(tr.dataset.aid);
+    const r = resumoAval(t, a, sem);
+    tr.querySelector('[data-c="af"]').textContent = f1(r.af);
+    tr.querySelector('[data-c="mat"]').textContent = r.af == null ? '—' : r.materias;
+    tr.querySelector('[data-c="fit"]').textContent = r.fit ?? '—';
+    tr.querySelector('[data-c="conhn"]').textContent = r.conh ? `nível ${r.conh}` : '';
+    tr.querySelector('[data-c="prop"]').textContent = r.proposta == null ? '—' : `${r.proposta}${r.completa ? '' : '*'} (${f1(r.valor)})`;
+  };
+  ecra.querySelectorAll('tbody tr').forEach(atualizar);
+  const mudar = e => {
+    const k = e.target.dataset.k; if (!k) return;
+    const tr = e.target.closest('tr'), aid = tr.dataset.aid;
+    const v = e.target.value.replace(',', '.').trim();
+    if (v === '' || isNaN(+v)) delete av[k][aid]; else av[k][aid] = Math.max(0, Math.min(k === 'conh' ? 100 : 5, +v));
+    guardar(); atualizar(tr);
+  };
+  ecra.querySelector('tbody').addEventListener('input', mudar);
+  ecra.querySelector('tbody').addEventListener('change', mudar);
+}
+
+function ecraModalidade(ecra, tid, sem, mod) {
+  const t = turma(tid); const crit = CRITERIOS_MOD[mod];
+  if (!t || !crit) { location.hash = '#/turmas'; return; }
+  definirTopo(`${t.nome} · ${mod}`, true);
+  const av = t.aval[sem]; const porAluno = (av.mod[mod] ||= {});
+  let ci = 0;
+  const desenhar = () => {
+    let h = `<p class="peq">${sem}.º semestre. Escolhe um critério e avalia cada aluno de 1 a 5. Toca outra vez no mesmo número para limpar.</p>
+      <div class="chips" id="crits">${crit.map((c, i) => `<button data-i="${i}" class="${i === ci ? 'on' : ''}">${i + 1}. ${esc(c)}</button>`).join('')}</div>
+      <div class="cartao" style="margin-top:10px" id="lista-mod">`;
+    for (const a of alunosAtivos(t)) {
+      const v = porAluno[a.id] || [];
+      h += `<div class="aluno" data-aid="${a.id}"><span class="num">${a.n}</span><div class="nome">${esc(nomeCurto(a.nome))}<small style="color:var(--suave)">média ${f1(mediaMod(v))}</small></div>
+        <div class="estados">${[1, 2, 3, 4, 5].map(n => `<button data-n="${n}" class="${v[ci] === n ? 'on' : ''}" data-e="P">${n}</button>`).join('')}</div></div>`;
+    }
+    h += `</div><details class="cartao"><summary class="peq">Rubrica da escala 1 a 5</summary><div class="peq">
+      1 Muito Insuficiente: não executa nem decide adequadamente.<br>2 Insuficiente: executa parcialmente, com erros frequentes.<br>3 Suficiente: executa e decide nas situações simples.<br>4 Bom: executa com correção e decide oportunamente.<br>5 Muito Bom: executa com elevada correção e adapta decisões.</div></details>`;
+    ecra.innerHTML = h;
+  };
+  desenhar();
+  ecra.onclick = e => {
+    if (e.target.closest('#crits button')) { ci = +e.target.closest('button').dataset.i; desenhar(); return; }
+    const b = e.target.closest('.estados button'); if (!b) return;
+    const aid = b.closest('.aluno').dataset.aid; const n = +b.dataset.n;
+    const v = (porAluno[aid] ||= []);
+    v[ci] = v[ci] === n ? null : n;
+    if (!v.some(x => x)) delete porAluno[aid];
+    guardar(); desenhar();
+  };
+}
+
+/* ---------- testes de conhecimentos ---------- */
+let testeAtual = null;
+function ecraTestes(ecra) {
+  definirTopo('Testes', false);
+  const temas = [...new Set(QUESTOES.map(q => q.tema))];
+  let h = `<div class="cartao nao-imprimir"><div class="forte">Gerar teste a partir do banco de questões</div>
+    <div class="peq">${QUESTOES.length} perguntas de escolha múltipla.</div>
+    <label>Temas</label><div class="chips" id="temas">${temas.map(tm => `<button class="on" data-t="${esc(tm)}">${esc(tm)} (${QUESTOES.filter(q => q.tema === tm).length})</button>`).join('')}</div>
+    <label for="nq">N.º de perguntas</label><input id="nq" type="number" min="1" max="${QUESTOES.length}" value="${Math.min(20, QUESTOES.length)}">
+    <label><input type="checkbox" id="baralhar" checked style="width:auto"> Baralhar a ordem das opções</label>
+    <div class="botoes"><button class="prim" id="gerar">Gerar teste</button></div></div><div id="teste"></div>`;
+  ecra.innerHTML = h;
+  $('#temas').onclick = e => { const b = e.target.closest('button'); if (b) b.classList.toggle('on'); };
+  $('#gerar').onclick = () => {
+    const sel = [...document.querySelectorAll('#temas button.on')].map(b => b.dataset.t);
+    let pool = QUESTOES.filter(q => sel.includes(q.tema));
+    pool = pool.map(q => [Math.random(), q]).sort((a, b) => a[0] - b[0]).map(x => x[1]).slice(0, Math.max(1, +$('#nq').value || 10));
+    const baralhar = $('#baralhar').checked;
+    testeAtual = pool.map(q => {
+      const ordem = [0, 1, 2, 3]; if (baralhar) ordem.sort(() => Math.random() - 0.5);
+      return { p: q.p, tema: q.tema, o: ordem.map(i => q.o[i]), r: ordem.indexOf(q.r) };
+    });
+    desenharTeste(false);
+  };
+  if (testeAtual) desenharTeste(false);
+}
+function desenharTeste(sol) {
+  const L = 'ABCD';
+  let h = `<div class="botoes nao-imprimir"><button id="sol">${sol ? 'Esconder' : 'Mostrar'} soluções</button><button id="imprimir">Imprimir</button><button id="copiar">Copiar texto</button></div>
+    <div class="cartao folha-teste"><div class="forte">Teste de Educação Física · ${esc(D.escola || '')} · ${esc(D.anoLetivo || '')}</div>
+    <div class="peq">Nome: ____________________________ N.º ____ Turma ____ Data ___/___/______</div><ol>`;
+  for (const q of testeAtual) h += `<li style="margin:10px 0"><div>${esc(q.p)}</div>${q.o.map((o, i) => `<div class="peq" style="${sol && i === q.r ? 'color:var(--p);font-weight:700' : ''}">${L[i]}) ${esc(o)}</div>`).join('')}</li>`;
+  h += `</ol>${sol ? `<div class="peq">Chave: ${testeAtual.map((q, i) => `${i + 1}-${L[q.r]}`).join('  ')}</div>` : ''}</div>`;
+  $('#teste').innerHTML = h;
+  $('#sol').onclick = () => desenharTeste(!sol);
+  $('#imprimir').onclick = () => window.print();
+  $('#copiar').onclick = async () => {
+    const txt = testeAtual.map((q, i) => `${i + 1}. ${q.p}\n${q.o.map((o, j) => `   ${L[j]}) ${o}`).join('\n')}`).join('\n\n') + `\n\nChave: ${testeAtual.map((q, i) => `${i + 1}-${L[q.r]}`).join(' ')}`;
+    try { await navigator.clipboard.writeText(txt); $('#copiar').textContent = 'Copiado'; } catch { $('#copiar').textContent = 'Não foi possível copiar'; }
+  };
 }
 
 /* ---------- arranque ---------- */

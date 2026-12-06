@@ -107,3 +107,13 @@ td.nomecel { min-width: 120px; }
   .grelha-turmas { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .grelha-turmas .cartao { margin: 0; }
 }
+
+.chips button.on { color: #fff; }
+#crits button.on, #temas button.on { background: var(--verde); border-color: var(--verde); }
+.folha-teste ol { padding-left: 22px; }
+@media print {
+  #topo, #menu, .nao-imprimir { display: none !important; }
+  body { padding: 0; background: #fff; }
+  .cartao { box-shadow: none; }
+  .folha-teste li { break-inside: avoid; }
+}
