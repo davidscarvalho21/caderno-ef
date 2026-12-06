@@ -1,0 +1,524 @@
+'use strict';
+/* Caderno EF: app de registo do professor de Educação Física.
+   Os dados ficam só neste dispositivo (IndexedDB). Cópias de segurança em ficheiro JSON. */
+
+const VERSAO_APP = '0.1.0';
+const DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
+const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+const ESTADOS = ['P', 'F', 'FJ', 'D'];
+const NOME_ESTADO = { P: 'Presente', F: 'Falta', FJ: 'Falta justificada', D: 'Dispensa' };
+const OCORRENCIAS = ['Sem equipamento', 'Atraso', 'Comportamento', 'Lesão / indisposição', 'Não participou', 'Destaque positivo'];
+const TESTES = [
+  { k: 'vaivem', nome: 'Vaivém', un: 'perc.' },
+  { k: 'abdominais', nome: 'Abdominais', un: 'rep.' },
+  { k: 'impulsao', nome: 'Impulsão', un: 'cm' },
+  { k: 'velocidade', nome: 'Velocidade 40 m', un: 's', menor: true },
+  { k: 'flex', nome: 'Flexibilidade', un: 'cm' },
+];
+
+let D = null; // estado completo
+
+/* ---------- armazenamento ---------- */
+const BD = {
+  abrir() {
+    return new Promise((ok, erro) => {
+      const r = indexedDB.open('caderno-ef', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('estado');
+      r.onsuccess = () => ok(r.result);
+      r.onerror = () => erro(r.error);
+    });
+  },
+  async ler() {
+    const db = await this.abrir();
+    return new Promise((ok, erro) => {
+      const r = db.transaction('estado').objectStore('estado').get('dados');
+      r.onsuccess = () => ok(r.result || null);
+      r.onerror = () => erro(r.error);
+    });
+  },
+  async escrever(v) {
+    const db = await this.abrir();
+    return new Promise((ok, erro) => {
+      const tx = db.transaction('estado', 'readwrite');
+      tx.objectStore('estado').put(v, 'dados');
+      tx.oncomplete = ok;
+      tx.onerror = () => erro(tx.error);
+    });
+  },
+};
+let temporizador = null;
+function guardar() {
+  const el = document.getElementById('estado-gravacao');
+  el.textContent = 'a guardar…';
+  clearTimeout(temporizador);
+  temporizador = setTimeout(async () => {
+    try { await BD.escrever(D); el.textContent = 'guardado'; }
+    catch (e) { el.textContent = 'erro ao guardar'; console.error(e); }
+  }, 250);
+}
+
+/* ---------- utilitários ---------- */
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function hojeISO() { const d = new Date(); return iso(d); }
+function iso(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+function data(isoStr) { const [a, m, d] = isoStr.split('-').map(Number); return new Date(a, m - 1, d); }
+function somaDias(isoStr, n) { const d = data(isoStr); d.setDate(d.getDate() + n); return iso(d); }
+function dataLonga(isoStr) { const d = data(isoStr); return `${DIAS[d.getDay()]}, ${d.getDate()} ${MESES[d.getMonth()]}`; }
+function dataCurta(isoStr) { const d = data(isoStr); return `${d.getDate()} ${MESES[d.getMonth()]}`; }
+function idade(nasc, ref) {
+  if (!nasc) return null;
+  const n = data(nasc), r = data(ref);
+  let i = r.getFullYear() - n.getFullYear();
+  if (r.getMonth() < n.getMonth() || (r.getMonth() === n.getMonth() && r.getDate() < n.getDate())) i--;
+  return i;
+}
+function nomeCurto(nome) { const p = (nome || '').split(/\s+/).filter(Boolean); return p.length > 1 ? `${p[0]} ${p[p.length - 1]}` : (p[0] || ''); }
+const turma = id => D.turmas.find(t => t.id === id);
+function aluno(aid) { for (const t of D.turmas) { const a = t.alunos.find(x => x.id === aid); if (a) return [t, a]; } return [null, null]; }
+function aulasOrdenadas(t) { t.aulas.sort((a, b) => a.data.localeCompare(b.data)); t.aulas.forEach((a, i) => a.n = i + 1); return t.aulas; }
+function slotDe(t, isoStr) { const wd = data(isoStr).getDay(); return t.horario.find(h => h.dia === wd) || null; }
+function semestreDe(isoStr) { return isoStr < '2027-02-01' ? 1 : 2; }
+function alunosAtivos(t) { return t.alunos.filter(a => a.ativo !== false).sort((a, b) => a.n - b.n); }
+
+/* ---------- FITescola ---------- */
+function referencia(sexo, id) {
+  const lista = D.referenciasFIT.filter(r => r.sexo === sexo);
+  if (!lista.length || id == null) return null;
+  const idades = lista.map(r => r.idade);
+  const alvo = Math.min(Math.max(id, Math.min(...idades)), Math.max(...idades));
+  return lista.find(r => r.idade === alvo);
+}
+function valorTeste(reg, k) {
+  if (!reg) return null;
+  if (k === 'flex') {
+    const v = [reg.flexD, reg.flexE].filter(x => x != null && x !== '');
+    return v.length ? Math.min(...v) : null;
+  }
+  return reg[k] ?? null;
+}
+function zona(k, v, sexo, id) {
+  if (v == null || v === '') return null;
+  const r = referencia(sexo, id); if (!r) return null;
+  const zs = r.zs[k], pa = r.pa[k];
+  if (TESTES.find(t => t.k === k).menor) return v <= pa ? 'pa' : v <= zs ? 'zs' : 'fora';
+  return v >= pa ? 'pa' : v >= zs ? 'zs' : 'fora';
+}
+const NOME_ZONA = { fora: 'Fora da ZS', zs: 'Zona saudável', pa: 'Perfil atlético' };
+function resumoFIT(t, a, sem) {
+  const reg = t.fit[sem]?.[a.id];
+  const id = idade(a.nascimento, D.config.afericao);
+  let feitos = 0, naZS = 0;
+  for (const te of TESTES) {
+    const z = zona(te.k, valorTeste(reg, te.k), a.sexo, id);
+    if (z) { feitos++; if (z !== 'fora') naZS++; }
+  }
+  // Critérios 7.º ano: n.º de testes na Zona Saudável (5 → nível 5 … 1 → nível 1)
+  return { feitos, naZS, nivel: feitos ? Math.max(1, naZS) : null };
+}
+
+/* ---------- presenças ---------- */
+function registo(t, dataAula, aid) { return t.presencas[dataAula]?.[aid] || null; }
+function estatAluno(t, aid, sem) {
+  const c = { P: 0, F: 0, FJ: 0, D: 0, oc: 0, total: 0 };
+  for (const a of t.aulas) {
+    if (sem && a.sem !== sem) continue;
+    const r = registo(t, a.data, aid);
+    if (!r) continue;
+    if (r.e) { c[r.e]++; c.total++; }
+    if (r.oc?.length || r.nota) c.oc++;
+  }
+  c.taxa = c.total ? (c.P + c.D) / c.total : null;
+  return c;
+}
+function aulaRegistada(t, dataAula) { const p = t.presencas[dataAula]; return p ? Object.values(p).filter(r => r.e).length : 0; }
+const pct = x => x == null ? '—' : `${Math.round(x * 100)}%`;
+
+/* ---------- navegação ---------- */
+function definirTopo(titulo, comVoltar) {
+  $('#titulo').textContent = titulo;
+  $('#voltar').hidden = !comVoltar;
+}
+function marcarMenu(r) { document.querySelectorAll('#menu a').forEach(a => a.classList.toggle('ativo', a.dataset.r === r)); }
+$('#voltar').addEventListener('click', () => history.length > 1 ? history.back() : (location.hash = '#/'));
+
+function encaminhar() {
+  fecharFolha();
+  const partes = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
+  const ecra = $('#ecra');
+  window.scrollTo(0, 0);
+  if (!D) { marcarMenu('definicoes'); definirTopo('Caderno EF', false); ecra.innerHTML = ecraBoasVindas(); return ligarImportacao(); }
+  const [r, a1, a2] = partes;
+  if (r === 'turmas') { marcarMenu('turmas'); return ecraTurmas(ecra); }
+  if (r === 'turma') { marcarMenu('turmas'); return ecraTurma(ecra, a1, a2 || 'aulas'); }
+  if (r === 'aula') { marcarMenu('hoje'); return ecraAula(ecra, a1, a2); }
+  if (r === 'aluno') { marcarMenu('turmas'); return ecraAluno(ecra, a1); }
+  if (r === 'fit') { marcarMenu('turmas'); return ecraFIT(ecra, a1, a2 || '1'); }
+  if (r === 'definicoes') { marcarMenu('definicoes'); return ecraDefinicoes(ecra); }
+  marcarMenu('hoje');
+  ecraHoje(ecra, r === 'dia' ? a1 : hojeISO());
+}
+window.addEventListener('hashchange', encaminhar);
+
+/* ---------- ecrã: boas-vindas ---------- */
+function ecraBoasVindas() {
+  return `<div class="cartao">
+    <p class="forte">Bem-vindo ao Caderno EF</p>
+    <p class="peq">Para começar, importa o ficheiro de dados das turmas (<b>dados-turmas.json</b>). Os dados ficam guardados apenas neste dispositivo.</p>
+    <label class="botao prim" style="display:inline-block;color:#fff;background:var(--verde)">Importar ficheiro de dados
+      <input type="file" id="importar" accept=".json,application/json" hidden></label>
+    <p class="peq" id="msg-importar"></p>
+  </div>`;
+}
+function ligarImportacao() {
+  const inp = $('#importar'); if (!inp) return;
+  inp.addEventListener('change', async () => {
+    const f = inp.files[0]; if (!f) return;
+    try {
+      const novo = JSON.parse(await f.text());
+      if (!Array.isArray(novo.turmas)) throw new Error('Ficheiro sem turmas');
+      D = normalizar(novo);
+      await BD.escrever(D);
+      if (navigator.storage?.persist) navigator.storage.persist();
+      location.hash = '#/'; encaminhar();
+    } catch (e) { $('#msg-importar').textContent = 'Não foi possível ler o ficheiro: ' + e.message; }
+  });
+}
+function normalizar(x) {
+  x.config = Object.assign({ afericao: '2026-10-01', ultimaCopia: null }, x.config || {});
+  for (const t of x.turmas) {
+    t.presencas ||= {}; t.fit ||= { 1: {}, 2: {} }; t.fit['1'] ||= {}; t.fit['2'] ||= {};
+    aulasOrdenadas(t);
+  }
+  return x;
+}
+
+/* ---------- ecrã: hoje ---------- */
+function aulasDoDia(dia) {
+  const lista = [];
+  for (const t of D.turmas) {
+    const a = t.aulas.find(x => x.data === dia);
+    if (a) lista.push({ t, a, slot: slotDe(t, dia) });
+  }
+  return lista.sort((x, y) => (x.slot?.inicio || '').localeCompare(y.slot?.inicio || ''));
+}
+function proximoDiaComAulas(dia) {
+  for (let i = 1; i < 120; i++) { const d = somaDias(dia, i); if (aulasDoDia(d).length) return d; }
+  return null;
+}
+function ecraHoje(ecra, dia) {
+  definirTopo(dia === hojeISO() ? 'Hoje' : dataLonga(dia), false);
+  const lista = aulasDoDia(dia);
+  let h = `<div class="linha" style="margin-bottom:8px">
+    <a class="botao" href="#/dia/${somaDias(dia, -1)}">‹</a>
+    <input type="date" id="escolher-dia" value="${dia}" class="cresce">
+    <a class="botao" href="#/dia/${somaDias(dia, 1)}">›</a></div>`;
+  h += `<h2>${esc(dataLonga(dia))}</h2>`;
+  const dias = D.config.ultimaCopia ? Math.floor((Date.now() - new Date(D.config.ultimaCopia)) / 864e5) : null;
+  if (dias == null || dias >= 7) h += `<a class="cartao" href="#/definicoes"><span class="etiqueta aviso">Cópia de segurança</span> <span class="peq">${dias == null ? 'Ainda não fizeste nenhuma cópia.' : `Última cópia há ${dias} dias.`} Toca para exportar.</span></a>`;
+  if (!lista.length) {
+    const prox = proximoDiaComAulas(dia);
+    h += `<div class="vazio">Sem aulas neste dia.${prox ? `<br><br><a class="botao" href="#/dia/${prox}">Próximas aulas: ${esc(dataLonga(prox))}</a>` : ''}</div>`;
+  }
+  for (const { t, a, slot } of lista) {
+    const n = aulaRegistada(t, a.data), tot = alunosAtivos(t).length;
+    h += `<a class="cartao" href="#/aula/${t.id}/${a.data}"><div class="linha">
+      <div class="hora">${esc(slot?.inicio || '')}</div>
+      <div class="cresce"><div class="forte">${esc(t.nome)} · ${esc(t.disciplina)}</div>
+      <div class="peq">Aula ${a.n} · ${esc(slot?.sala || '')} · ${esc(a.sumario || 'sem sumário')}${a.progressao ? ' — ' + esc(a.progressao) : ''}</div></div>
+      ${n ? (n >= tot ? '<span class="etiqueta bom">registada</span>' : `<span class="etiqueta aviso">${n}/${tot}</span>`) : '<span class="etiqueta">por registar</span>'}
+    </div></a>`;
+  }
+  ecra.innerHTML = h;
+  $('#escolher-dia').addEventListener('change', e => { if (e.target.value) location.hash = '#/dia/' + e.target.value; });
+}
+
+/* ---------- ecrã: turmas ---------- */
+function ecraTurmas(ecra) {
+  definirTopo('Turmas', false);
+  let h = '<div class="grelha-turmas">';
+  for (const t of D.turmas) {
+    const al = alunosAtivos(t);
+    let P = 0, T = 0;
+    for (const a of al) { const s = estatAluno(t, a.id); P += s.P + s.D; T += s.total; }
+    const dadas = t.aulas.filter(a => a.data <= hojeISO()).length;
+    h += `<a class="cartao" href="#/turma/${t.id}"><div class="linha"><div class="cresce">
+      <div class="forte">${esc(t.nome)}</div><div class="peq">${esc(t.disciplina)} · ${al.length} alunos · ${dadas}/${t.aulas.length} aulas</div></div>
+      <div style="text-align:right"><div class="num-grande">${pct(T ? P / T : null)}</div><div class="peq">presença</div></div></div>
+      <div class="barra"><i style="width:${t.aulas.length ? Math.round(dadas / t.aulas.length * 100) : 0}%"></i></div></a>`;
+  }
+  ecra.innerHTML = h + '</div>';
+}
+
+/* ---------- ecrã: turma ---------- */
+function ecraTurma(ecra, tid, sep) {
+  const t = turma(tid); if (!t) { location.hash = '#/turmas'; return; }
+  definirTopo(`${t.nome} · ${t.disciplina}`, true);
+  const ehEF = t.disciplina === 'Educação Física';
+  let h = `<div class="separadores">
+    <a href="#/turma/${t.id}/aulas" class="${sep === 'aulas' ? 'ativo' : ''}">Aulas</a>
+    <a href="#/turma/${t.id}/alunos" class="${sep === 'alunos' ? 'ativo' : ''}">Alunos</a>
+    ${ehEF ? `<a href="#/fit/${t.id}/1">FITescola</a>` : ''}</div>`;
+  if (sep === 'alunos') {
+    h += '<div class="cartao">';
+    for (const a of alunosAtivos(t)) {
+      const s = estatAluno(t, a.id);
+      h += `<div class="aluno"><span class="num">${a.n}</span><div class="nome"><a href="#/aluno/${a.id}">${esc(nomeCurto(a.nome))}</a>
+        ${a.nee ? '<small>NEE</small>' : ''}</div>
+        <span class="peq">${s.F ? `<span class="etiqueta mau">${s.F} F</span> ` : ''}${s.FJ ? `<span class="etiqueta aviso">${s.FJ} FJ</span> ` : ''}${s.oc ? `<span class="etiqueta aviso">⚑ ${s.oc}</span> ` : ''}</span>
+        <span class="forte" style="width:44px;text-align:right">${pct(s.taxa)}</span></div>`;
+    }
+    h += '</div>';
+  } else {
+    const hoje = hojeISO();
+    for (const sem of [1, 2]) {
+      const lista = t.aulas.filter(a => a.sem === sem);
+      h += `<h2>${sem}.º semestre · ${lista.length} aulas</h2><div class="cartao">`;
+      for (const a of lista) {
+        const n = aulaRegistada(t, a.data);
+        h += `<a class="aluno" href="#/aula/${t.id}/${a.data}" style="color:inherit;text-decoration:none">
+          <span class="num">${a.n}</span><div class="nome"><span class="${a.data === hoje ? 'forte' : ''}">${esc(dataCurta(a.data))}</span>
+          <span class="peq"> · ${esc(a.sumario || '—')}</span></div>
+          ${n ? '<span class="etiqueta bom">✓</span>' : a.data < hoje ? '<span class="etiqueta aviso">por registar</span>' : ''}</a>`;
+      }
+      h += '</div>';
+    }
+    h += `<div class="cartao"><label for="nova-aula">Acrescentar uma aula fora do calendário</label>
+      <div class="linha"><input type="date" id="nova-aula" class="cresce"><button class="prim" id="add-aula">Acrescentar</button></div></div>`;
+  }
+  ecra.innerHTML = h;
+  $('#add-aula')?.addEventListener('click', () => {
+    const v = $('#nova-aula').value; if (!v) return;
+    if (!t.aulas.some(a => a.data === v)) { t.aulas.push({ data: v, sem: semestreDe(v) }); aulasOrdenadas(t); guardar(); }
+    location.hash = `#/aula/${t.id}/${v}`;
+  });
+}
+
+/* ---------- ecrã: aula (registo) ---------- */
+function ecraAula(ecra, tid, dia) {
+  const t = turma(tid); if (!t) { location.hash = '#/'; return; }
+  const a = t.aulas.find(x => x.data === dia);
+  if (!a) { ecra.innerHTML = '<div class="vazio">Esta aula não existe no calendário da turma.</div>'; return; }
+  const slot = slotDe(t, dia);
+  definirTopo(`${t.nome} · aula ${a.n}`, true);
+  const mods = Object.keys(D.modalidades || {});
+  const progs = a.sumario ? (D.modalidades[a.sumario] || []) : [];
+  let h = `<div class="cartao"><div class="forte">${esc(t.nome)} · ${esc(t.disciplina)}</div>
+    <div class="peq">${esc(dataLonga(dia))}${slot ? ` · ${slot.inicio}–${slot.fim} · ${esc(slot.sala)}` : ''} · ${a.sem}.º semestre · aula n.º ${a.n}</div>
+    <label for="sumario">Sumário</label>
+    <select id="sumario"><option value="">—</option>${[...new Set([...mods, a.sumario].filter(Boolean))].map(m => `<option ${m === a.sumario ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select>
+    ${progs.length || a.progressao ? `<label for="progressao">Progressão</label><select id="progressao"><option value="">—</option>${[...new Set([...progs, a.progressao].filter(Boolean))].map(p => `<option ${p === a.progressao ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select>` : ''}
+    <label for="obs-aula">Observações da aula</label><textarea id="obs-aula" rows="2">${esc(a.obs || '')}</textarea></div>`;
+  h += `<div class="botoes"><button class="prim" id="todos-p">Marcar restantes como presentes</button></div>
+    <div class="peq" id="contagem" style="margin:0 4px 6px"></div><div class="cartao" id="lista"></div>
+    <div class="botoes"><button class="perigo" id="remover-aula">Remover esta aula do calendário</button></div>`;
+  ecra.innerHTML = h;
+
+  const desenharLista = () => {
+    let l = '';
+    const c = { P: 0, F: 0, FJ: 0, D: 0, sem: 0 };
+    for (const al of alunosAtivos(t)) {
+      const r = registo(t, dia, al.id) || {};
+      if (r.e) c[r.e]++; else c.sem++;
+      const ocTxt = [...(r.oc || []), r.nota].filter(Boolean).join(' · ');
+      l += `<div class="aluno" data-aid="${al.id}"><span class="num">${al.n}</span>
+        <div class="nome"><a href="#/aluno/${al.id}">${esc(nomeCurto(al.nome))}</a>${al.nee ? ' <span class="etiqueta aviso">NEE</span>' : ''}${ocTxt ? `<small>${esc(ocTxt)}</small>` : ''}</div>
+        <div class="estados">${ESTADOS.map(e => `<button data-e="${e}" class="${r.e === e ? 'on' : ''}" aria-label="${NOME_ESTADO[e]}">${e}</button>`).join('')}</div>
+        <button class="oc ${ocTxt ? 'tem' : ''}" aria-label="Ocorrência">⚑</button></div>`;
+    }
+    $('#lista').innerHTML = l || '<div class="vazio">Sem alunos.</div>';
+    $('#contagem').textContent = `${c.P} presentes · ${c.F} faltas · ${c.FJ} justificadas · ${c.D} dispensas${c.sem ? ` · ${c.sem} por marcar` : ''}`;
+  };
+  desenharLista();
+
+  $('#lista').addEventListener('click', e => {
+    const linha = e.target.closest('.aluno'); if (!linha) return;
+    const aid = linha.dataset.aid;
+    if (e.target.matches('.estados button')) {
+      const p = (t.presencas[dia] ||= {});
+      const r = (p[aid] ||= {});
+      r.e = r.e === e.target.dataset.e ? undefined : e.target.dataset.e;
+      if (!r.e && !r.oc?.length && !r.nota) delete p[aid];
+      guardar(); desenharLista();
+    } else if (e.target.matches('.oc')) {
+      abrirOcorrencia(t, dia, aid, desenharLista);
+    }
+  });
+  $('#todos-p').addEventListener('click', () => {
+    const p = (t.presencas[dia] ||= {});
+    for (const al of alunosAtivos(t)) { const r = (p[al.id] ||= {}); if (!r.e) r.e = 'P'; }
+    guardar(); desenharLista();
+  });
+  $('#sumario').addEventListener('change', e => { a.sumario = e.target.value || undefined; a.progressao = undefined; guardar(); ecraAula(ecra, tid, dia); });
+  $('#progressao')?.addEventListener('change', e => { a.progressao = e.target.value || undefined; guardar(); });
+  $('#obs-aula').addEventListener('input', e => { a.obs = e.target.value || undefined; guardar(); });
+  $('#remover-aula').addEventListener('click', () => confirmar(`Remover a aula de ${dataLonga(dia)}? Os registos desta aula também são apagados.`, () => {
+    t.aulas = t.aulas.filter(x => x.data !== dia); delete t.presencas[dia]; aulasOrdenadas(t); guardar();
+    location.hash = `#/turma/${t.id}`;
+  }));
+}
+
+/* ---------- folha inferior ---------- */
+function abrirFolha(html) { const f = $('#folha'); f.innerHTML = `<div class="painel">${html}</div>`; f.hidden = false; return f; }
+function fecharFolha() { const f = $('#folha'); f.hidden = true; f.innerHTML = ''; }
+$('#folha').addEventListener('click', e => { if (e.target.id === 'folha') fecharFolha(); });
+function confirmar(texto, sim) {
+  const f = abrirFolha(`<p>${esc(texto)}</p><div class="botoes"><button id="nao">Cancelar</button><button class="perigo" id="sim">Confirmar</button></div>`);
+  $('#nao', f).onclick = fecharFolha;
+  $('#sim', f).onclick = () => { fecharFolha(); sim(); };
+}
+function abrirOcorrencia(t, dia, aid, depois) {
+  const [, al] = aluno(aid);
+  const r = t.presencas[dia]?.[aid] || {};
+  const sel = new Set(r.oc || []);
+  const f = abrirFolha(`<div class="forte">${esc(al.nome)}</div><div class="peq">${esc(dataLonga(dia))}</div>
+    <label>Ocorrências</label><div class="chips">${OCORRENCIAS.map(o => `<button data-o="${esc(o)}" class="${sel.has(o) ? 'on' : ''}">${esc(o)}</button>`).join('')}</div>
+    <label for="nota">Nota</label><textarea id="nota" rows="3">${esc(r.nota || '')}</textarea>
+    <div class="botoes"><button id="cancelar">Cancelar</button><button class="prim" id="ok">Guardar</button></div>`);
+  f.querySelector('.chips').addEventListener('click', e => {
+    const o = e.target.dataset.o; if (!o) return;
+    sel.has(o) ? sel.delete(o) : sel.add(o); e.target.classList.toggle('on');
+  });
+  $('#cancelar', f).onclick = fecharFolha;
+  $('#ok', f).onclick = () => {
+    const p = (t.presencas[dia] ||= {});
+    const reg = (p[aid] ||= {});
+    reg.oc = [...sel]; reg.nota = $('#nota', f).value.trim() || undefined;
+    if (!reg.oc.length) delete reg.oc;
+    if (!reg.e && !reg.oc && !reg.nota) delete p[aid];
+    guardar(); fecharFolha(); depois();
+  };
+}
+
+/* ---------- ecrã: aluno ---------- */
+function ecraAluno(ecra, aid) {
+  const [t, a] = aluno(aid); if (!a) { location.hash = '#/turmas'; return; }
+  definirTopo(nomeCurto(a.nome), true);
+  const id = idade(a.nascimento, hojeISO());
+  let h = `<div class="cartao"><div class="forte">${esc(a.nome)}</div>
+    <div class="peq">${esc(t.nome)} · n.º ${a.n}${a.processo ? ` · processo ${esc(a.processo)}` : ''} · ${a.sexo === 'F' ? 'Feminino' : 'Masculino'}${id != null ? ` · ${id} anos` : ''}</div>
+    ${a.nee ? '<p><span class="etiqueta aviso">NEE</span></p>' : ''}
+    ${a.ee ? `<div class="peq">EE: ${esc(a.ee)}</div>` : ''}
+    ${a.contacto ? `<div class="peq">Contacto: <a href="tel:${esc(a.contacto)}">${esc(a.contacto)}</a></div>` : ''}
+    ${a.email ? `<div class="peq">E-mail: <a href="mailto:${esc(a.email)}">${esc(a.email)}</a></div>` : ''}</div>`;
+  h += '<h2>Assiduidade</h2><div class="grelha2">';
+  for (const sem of [1, 2]) {
+    const s = estatAluno(t, a.id, sem);
+    h += `<div class="cartao"><div class="peq">${sem}.º semestre</div><div class="num-grande">${pct(s.taxa)}</div>
+      <div class="peq">${s.P} P · ${s.F} F · ${s.FJ} FJ · ${s.D} D</div></div>`;
+  }
+  h += '</div>';
+  const eventos = t.aulas.map(x => ({ x, r: registo(t, x.data, a.id) })).filter(({ r }) => r && (r.e && r.e !== 'P' || r.oc?.length || r.nota));
+  h += `<h2>Faltas e ocorrências</h2><div class="cartao">${eventos.length ? eventos.map(({ x, r }) => `<a class="aluno" href="#/aula/${t.id}/${x.data}" style="color:inherit;text-decoration:none">
+    <span class="num">${x.n}</span><div class="nome">${esc(dataCurta(x.data))}<small>${esc([...(r.oc || []), r.nota].filter(Boolean).join(' · '))}</small></div>
+    ${r.e && r.e !== 'P' ? `<span class="etiqueta ${r.e === 'F' ? 'mau' : 'aviso'}">${NOME_ESTADO[r.e]}</span>` : ''}</a>`).join('') : '<div class="peq">Nada registado.</div>'}</div>`;
+  if (t.disciplina === 'Educação Física') {
+    const idA = idade(a.nascimento, D.config.afericao);
+    h += '<h2>FITescola</h2>';
+    for (const sem of ['1', '2']) {
+      const reg = t.fit[sem]?.[a.id];
+      const rs = resumoFIT(t, a, sem);
+      h += `<div class="cartao"><div class="linha"><div class="cresce forte">${sem}.º semestre</div>
+        ${rs.feitos ? `<span class="etiqueta">${rs.naZS}/${rs.feitos} na ZS · nível ${rs.nivel}</span>` : '<span class="peq">sem registos</span>'}</div>`;
+      if (reg) h += TESTES.map(te => {
+        const v = valorTeste(reg, te.k), z = zona(te.k, v, a.sexo, idA);
+        return `<div class="aluno"><div class="nome">${te.nome}</div><span>${v ?? '—'} ${v != null ? te.un : ''}</span>
+          ${z ? `<span class="etiqueta ${z === 'fora' ? 'mau' : z === 'pa' ? 'atl' : 'bom'}">${NOME_ZONA[z]}</span>` : ''}</div>`;
+      }).join('');
+      h += '</div>';
+    }
+  }
+  ecra.innerHTML = h;
+}
+
+/* ---------- ecrã: FITescola ---------- */
+function ecraFIT(ecra, tid, sem) {
+  const t = turma(tid); if (!t) { location.hash = '#/turmas'; return; }
+  definirTopo(`${t.nome} · FITescola`, true);
+  const campos = [['vaivem', 'Vaivém'], ['abdominais', 'Abdom.'], ['impulsao', 'Impulsão'], ['velocidade', 'Vel. 40 m'], ['flexD', 'Flex. D'], ['flexE', 'Flex. E']];
+  let h = `<div class="separadores"><a href="#/turma/${t.id}/aulas">Aulas</a><a href="#/turma/${t.id}/alunos">Alunos</a>
+    <a href="#/fit/${t.id}/1" class="${sem === '1' ? 'ativo' : ''}">FIT 1.º sem.</a><a href="#/fit/${t.id}/2" class="${sem === '2' ? 'ativo' : ''}">FIT 2.º sem.</a></div>
+    <p class="peq">Idade calculada a ${esc(dataCurta(D.config.afericao))} ${data(D.config.afericao).getFullYear()}. O nível segue os critérios: n.º de testes na Zona Saudável. A flexibilidade conta o pior dos dois lados.</p>
+    <div class="tabela"><table><thead><tr><th>N.º</th><th>Aluno</th>${campos.map(c => `<th>${c[1]}</th>`).join('')}<th>Nível</th></tr></thead><tbody>`;
+  for (const a of alunosAtivos(t)) {
+    h += `<tr data-aid="${a.id}"><td>${a.n}</td><td class="nomecel">${esc(nomeCurto(a.nome))}<div class="peq">${a.sexo} · ${idade(a.nascimento, D.config.afericao) ?? '—'} anos</div></td>`;
+    h += campos.map(([k]) => `<td><input inputmode="decimal" data-k="${k}" value="${t.fit[sem]?.[a.id]?.[k] ?? ''}"><span class="z" data-z="${k}"></span></td>`).join('');
+    h += `<td class="forte" data-nivel></td></tr>`;
+  }
+  h += '</tbody></table></div>';
+  ecra.innerHTML = h;
+  const atualizar = tr => {
+    const [, a] = aluno(tr.dataset.aid);
+    const reg = t.fit[sem]?.[a.id];
+    const idA = idade(a.nascimento, D.config.afericao);
+    for (const [k] of campos) {
+      const tk = k.startsWith('flex') ? 'flex' : k;
+      const z = zona(tk, reg?.[k], a.sexo, idA);
+      const el = tr.querySelector(`[data-z="${k}"]`);
+      el.className = 'z ' + (z || ''); el.textContent = z ? { fora: 'fora', zs: 'ZS', pa: 'PA' }[z] : '';
+    }
+    const rs = resumoFIT(t, a, sem);
+    tr.querySelector('[data-nivel]').textContent = rs.feitos ? `${rs.nivel} (${rs.naZS}/${rs.feitos})` : '';
+  };
+  ecra.querySelectorAll('tbody tr').forEach(atualizar);
+  ecra.querySelector('tbody').addEventListener('input', e => {
+    const k = e.target.dataset.k; if (!k) return;
+    const tr = e.target.closest('tr'); const aid = tr.dataset.aid;
+    const v = e.target.value.replace(',', '.').trim();
+    const reg = ((t.fit[sem] ||= {})[aid] ||= {});
+    if (v === '' || isNaN(+v)) delete reg[k]; else reg[k] = +v;
+    if (!Object.keys(reg).length) delete t.fit[sem][aid];
+    guardar(); atualizar(tr);
+  });
+}
+
+/* ---------- ecrã: definições ---------- */
+let pedidoInstalacao = null;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); pedidoInstalacao = e; });
+function ecraDefinicoes(ecra) {
+  definirTopo('Definições', false);
+  const ult = D.config.ultimaCopia ? new Date(D.config.ultimaCopia).toLocaleString('pt-PT') : 'nunca';
+  ecra.innerHTML = `
+    <h2>Cópia de segurança</h2>
+    <div class="cartao"><p class="peq">Os dados estão guardados só neste dispositivo. Exporta uma cópia todas as semanas e guarda-a na tua Drive ou no computador. Para passar os dados do telemóvel para o computador (ou o contrário), exporta num e importa no outro.</p>
+      <div class="peq">Última cópia: <b>${esc(ult)}</b></div>
+      <div class="botoes"><button class="prim" id="exportar">Exportar cópia</button>
+      <label class="botao">Importar cópia<input type="file" id="importar-copia" accept=".json,application/json" hidden></label></div>
+      <p class="peq" id="msg"></p></div>
+    <h2>Avaliação</h2>
+    <div class="cartao"><label for="afericao">Data de aferição da idade (FITescola)</label><input type="date" id="afericao" value="${esc(D.config.afericao)}"></div>
+    <h2>Instalar</h2>
+    <div class="cartao"><p class="peq">No Android ou no computador (Chrome/Edge): botão abaixo ou menu do browser › Instalar app. No iPhone (Safari): Partilhar › Adicionar ao ecrã principal.</p>
+      <button id="instalar" ${pedidoInstalacao ? '' : 'disabled'}>Instalar no dispositivo</button></div>
+    <h2>Sobre</h2>
+    <div class="cartao peq">Caderno EF ${VERSAO_APP} · ${esc(D.escola || '')} · ${esc(D.anoLetivo || '')} · ${esc(D.professor || '')}
+      <div class="botoes"><button class="perigo" id="apagar">Apagar todos os dados deste dispositivo</button></div></div>`;
+  $('#exportar').onclick = () => {
+    D.config.ultimaCopia = new Date().toISOString(); guardar();
+    const blob = new Blob([JSON.stringify(D)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const ln = document.createElement('a'); ln.href = url; ln.download = `caderno-ef-copia-${hojeISO()}.json`;
+    document.body.appendChild(ln); ln.click(); ln.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000);
+    $('#msg').textContent = 'Cópia exportada.';
+  };
+  $('#importar-copia').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      const novo = JSON.parse(await f.text());
+      if (!Array.isArray(novo.turmas)) throw new Error('ficheiro sem turmas');
+      confirmar('Substituir os dados deste dispositivo pelos do ficheiro?', async () => { D = normalizar(novo); await BD.escrever(D); location.hash = '#/'; });
+    } catch (err) { $('#msg').textContent = 'Não foi possível ler o ficheiro: ' + err.message; }
+  };
+  $('#afericao').onchange = e => { if (e.target.value) { D.config.afericao = e.target.value; guardar(); } };
+  $('#instalar').onclick = async () => { if (pedidoInstalacao) { pedidoInstalacao.prompt(); pedidoInstalacao = null; } };
+  $('#apagar').onclick = () => confirmar('Apagar todos os dados deste dispositivo? Exporta primeiro uma cópia.', async () => {
+    await BD.escrever(null); D = null; location.hash = '#/'; encaminhar();
+  });
+}
+
+/* ---------- arranque ---------- */
+(async () => {
+  try { const v = await BD.ler(); D = v ? normalizar(v) : null; } catch (e) { console.error(e); }
+  encaminhar();
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(console.error);
+})();

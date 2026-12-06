@@ -1,0 +1,5 @@
+# Nunca guardar dados de alunos neste repositório
+*.json
+!manifest.webmanifest
+dados*
+caderno-ef-copia*
