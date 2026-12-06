@@ -2,7 +2,7 @@
 /* Caderno EF: app de registo do professor de Educação Física.
    Os dados ficam só neste dispositivo (IndexedDB). Cópias de segurança em ficheiro JSON. */
 
-const VERSAO_APP = '0.2.0';
+const VERSAO_APP = '0.3.0';
 const DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 const ESTADOS = ['P', 'F', 'FJ', 'D'];
@@ -291,7 +291,9 @@ function ecraTurma(ecra, tid, sep) {
     h += `<div class="cartao"><label for="nova-aula">Acrescentar uma aula fora do calendário</label>
       <div class="linha"><input type="date" id="nova-aula" class="cresce"><button class="prim" id="add-aula">Acrescentar</button></div></div>`;
   }
+  h += `<div class="botoes"><button id="exp-xlsx">Exportar turma para Excel</button></div><p class="peq" id="msg-exp"></p>`;
   ecra.innerHTML = h;
+  $('#exp-xlsx').onclick = async () => { $('#msg-exp').textContent = 'A preparar o ficheiro…'; try { await exportarExcel(t); $('#msg-exp').textContent = 'Ficheiro exportado.'; } catch (e) { $('#msg-exp').textContent = 'Erro: ' + e.message; } };
   $('#add-aula')?.addEventListener('click', () => {
     const v = $('#nova-aula').value; if (!v) return;
     if (!t.aulas.some(a => a.data === v)) { t.aulas.push({ data: v, sem: semestreDe(v) }); aulasOrdenadas(t); guardar(); }
@@ -490,6 +492,9 @@ function ecraDefinicoes(ecra) {
       <div class="botoes"><button class="prim" id="exportar">Exportar cópia</button>
       <label class="botao">Importar cópia<input type="file" id="importar-copia" accept=".json,application/json" hidden></label></div>
       <p class="peq" id="msg"></p></div>
+    <h2>Excel</h2>
+    <div class="cartao"><p class="peq">Um ficheiro Excel por turma, com presenças, ocorrências, FITescola, avaliação e alunos.</p>
+      <div class="botoes">${D.turmas.map(t => `<button data-exp="${t.id}">${esc(t.nome)} · ${esc({ 'Educação Física': 'EF', 'Oficina': 'Oficina', 'Cidadania e Desenvolvimento': 'Cidadania' }[t.disciplina] || t.disciplina)}</button>`).join('')}</div></div>
     <h2>Avaliação</h2>
     <div class="cartao"><label for="afericao">Data de aferição da idade (FITescola)</label><input type="date" id="afericao" value="${esc(D.config.afericao)}"></div>
     <h2>Instalar</h2>
@@ -500,10 +505,7 @@ function ecraDefinicoes(ecra) {
       <div class="botoes"><button class="perigo" id="apagar">Apagar todos os dados deste dispositivo</button></div></div>`;
   $('#exportar').onclick = () => {
     D.config.ultimaCopia = new Date().toISOString(); guardar();
-    const blob = new Blob([JSON.stringify(D)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const ln = document.createElement('a'); ln.href = url; ln.download = `caderno-ef-copia-${hojeISO()}.json`;
-    document.body.appendChild(ln); ln.click(); ln.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000);
+    entregarFicheiro(new Blob([JSON.stringify(D)], { type: 'application/json' }), `caderno-ef-copia-${hojeISO()}.json`);
     $('#msg').textContent = 'Cópia exportada.';
   };
   $('#importar-copia').onchange = async e => {
@@ -514,6 +516,7 @@ function ecraDefinicoes(ecra) {
       confirmar('Substituir os dados deste dispositivo pelos do ficheiro?', async () => { D = normalizar(novo); await BD.escrever(D); location.hash = '#/'; });
     } catch (err) { $('#msg').textContent = 'Não foi possível ler o ficheiro: ' + err.message; }
   };
+  ecra.querySelectorAll('[data-exp]').forEach(b => b.onclick = async () => { b.disabled = true; try { await exportarExcel(turma(b.dataset.exp)); } catch (e) { $('#msg').textContent = 'Erro: ' + e.message; } b.disabled = false; });
   $('#afericao').onchange = e => { if (e.target.value) { D.config.afericao = e.target.value; guardar(); } };
   $('#instalar').onclick = async () => { if (pedidoInstalacao) { pedidoInstalacao.prompt(); pedidoInstalacao = null; } };
   $('#apagar').onclick = () => confirmar('Apagar todos os dados deste dispositivo? Exporta primeiro uma cópia.', async () => {
@@ -658,6 +661,98 @@ function desenharTeste(sol) {
     const txt = testeAtual.map((q, i) => `${i + 1}. ${q.p}\n${q.o.map((o, j) => `   ${L[j]}) ${o}`).join('\n')}`).join('\n\n') + `\n\nChave: ${testeAtual.map((q, i) => `${i + 1}-${L[q.r]}`).join(' ')}`;
     try { await navigator.clipboard.writeText(txt); $('#copiar').textContent = 'Copiado'; } catch { $('#copiar').textContent = 'Não foi possível copiar'; }
   };
+}
+
+/* ---------- exportar ficheiros (Excel e cópias) ---------- */
+async function entregarFicheiro(blob, nome) {
+  const ficheiro = new File([blob], nome, { type: blob.type });
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  if (standalone && navigator.canShare?.({ files: [ficheiro] })) {
+    try { await navigator.share({ files: [ficheiro], title: nome }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const url = URL.createObjectURL(blob);
+  const ln = document.createElement('a'); ln.href = url; ln.download = nome;
+  document.body.appendChild(ln); ln.click(); ln.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+function carregarXLSX() {
+  if (window.XLSX) return Promise.resolve();
+  return new Promise((ok, erro) => { const s = document.createElement('script'); s.src = 'xlsx.full.min.js'; s.onload = ok; s.onerror = () => erro(new Error('não foi possível carregar o módulo Excel')); document.head.appendChild(s); });
+}
+const dataPT = isoStr => isoStr ? isoStr.split('-').reverse().join('/') : '';
+function folhasTurma(t) {
+  const al = alunosAtivos(t);
+  const aulas = aulasOrdenadas(t);
+  const folhas = [];
+  // Presenças (mesma disposição do caderno: uma coluna por aula)
+  const pres = [
+    ['MAPA DE PRESENÇAS', `${t.nome} · ${t.disciplina} · ${D.anoLetivo || ''}`],
+    ['Legenda', 'P = Presente | F = Falta | FJ = Falta justificada | D = Dispensa'],
+    ['N.º da aula', '', ...aulas.map(a => a.n), '', '1.º S P', '1.º S F', '1.º S FJ', '1.º S D', '2.º S P', '2.º S F', '2.º S FJ', '2.º S D', 'Taxa global'],
+    ['Nº', 'Nome completo', ...aulas.map(a => dataPT(a.data))],
+  ];
+  for (const a of al) {
+    const s1 = estatAluno(t, a.id, 1), s2 = estatAluno(t, a.id, 2), g = estatAluno(t, a.id);
+    pres.push([a.n, a.nome, ...aulas.map(x => registo(t, x.data, a.id)?.e || ''), '', s1.P, s1.F, s1.FJ, s1.D, s2.P, s2.F, s2.FJ, s2.D, g.taxa == null ? '' : Math.round(g.taxa * 1000) / 10 + '%']);
+  }
+  pres.push([], ['SUMÁRIO DA AULA', '', ...aulas.map(a => a.sumario || '')], ['PROGRESSÃO DA AULA', '', ...aulas.map(a => a.progressao || '')], ['Observações', '', ...aulas.map(a => a.obs || '')]);
+  folhas.push(['Presenças', pres]);
+  // Ocorrências
+  const oc = [['Data', 'Aula', 'Nº', 'Nome', 'Registo', 'Ocorrências', 'Nota']];
+  for (const x of aulas) for (const a of al) {
+    const r = registo(t, x.data, a.id);
+    if (r && (r.e && r.e !== 'P' || r.oc?.length || r.nota)) oc.push([dataPT(x.data), x.n, a.n, a.nome, r.e ? NOME_ESTADO[r.e] : '', (r.oc || []).join('; '), r.nota || '']);
+  }
+  folhas.push(['Faltas e ocorrências', oc]);
+  if (t.disciplina === 'Educação Física') {
+    // FITescola
+    const fit = [];
+    for (const sem of ['1', '2']) {
+      fit.push([`${sem}.º SEMESTRE`], ['Nº', 'Nome', 'Sexo', 'Idade', 'Vaivém (percursos)', 'Zona Vaivém', 'Abdominais (rep)', 'Zona Abdominais', 'Impulsão horizontal (cm)', 'Zona Impulsão', 'Velocidade 40 m (s)', 'Zona Velocidade', 'Flexibilidade MI D (cm)', 'Flexibilidade MI E (cm)', 'Zona Flexibilidade', 'Testes na ZS', 'Nível FIT']);
+      for (const a of al) {
+        const reg = t.fit[sem]?.[a.id] || {}; const id = idade(a.nascimento, D.config.afericao);
+        const z = k => NOME_ZONA[zona(k, valorTeste(reg, k), a.sexo, id)] || '';
+        const rs = resumoFIT(t, a, sem);
+        fit.push([a.n, a.nome, a.sexo === 'F' ? 'Feminino' : 'Masculino', id ?? '', reg.vaivem ?? '', z('vaivem'), reg.abdominais ?? '', z('abdominais'), reg.impulsao ?? '', z('impulsao'), reg.velocidade ?? '', z('velocidade'), reg.flexD ?? '', reg.flexE ?? '', z('flex'), rs.feitos ? `${rs.naZS}/${rs.feitos}` : '', rs.nivel ?? '']);
+      }
+      fit.push([]);
+    }
+    folhas.push(['FITescola', fit]);
+    // Avaliação
+    const av = [];
+    for (const sem of ['1', '2']) {
+      av.push([`${sem}.º SEMESTRE — PROPOSTA DE NÍVEL`], ['Nº', 'Nome', 'AF (70%)', 'Matérias ≥3', 'FIT (15%)', 'Empenho AptF (10%)', 'Conhecimentos %', 'Conhecimentos nível (5%)', 'Valor', 'Proposta', 'Nível final']);
+      for (const a of al) {
+        const r = resumoAval(t, a, sem);
+        av.push([a.n, a.nome, r.af == null ? '' : Math.round(r.af * 100) / 100, r.af == null ? '' : r.materias, r.fit ?? '', r.emp ?? '', t.aval[sem].conh[a.id] ?? '', r.conh ?? '', r.valor == null ? '' : Math.round(r.valor * 100) / 100, r.proposta ?? '', r.final ?? '']);
+      }
+      av.push([]);
+    }
+    folhas.push(['Avaliação', av]);
+    // Matérias
+    const mt = [];
+    for (const sem of ['1', '2']) for (const [m, crit] of Object.entries(CRITERIOS_MOD)) {
+      const porAluno = t.aval[sem].mod[m]; if (!porAluno || !Object.keys(porAluno).length) continue;
+      mt.push([`${m.toUpperCase()} — ${sem}.º semestre`], ['Nº', 'Nome', ...crit, 'Média 1–5']);
+      for (const a of al) { const v = porAluno[a.id] || []; const md = mediaMod(v); mt.push([a.n, a.nome, ...crit.map((_, i) => v[i] ?? ''), md == null ? '' : Math.round(md * 100) / 100]); }
+      mt.push([]);
+    }
+    folhas.push(['Matérias', mt.length ? mt : [['Sem matérias avaliadas.']]]);
+  }
+  folhas.push(['Alunos', [['Nº', 'N.º processo', 'Nome completo', 'Sexo', 'Data de nascimento', 'NEE', 'E-mail', 'Encarregado de educação', 'Contacto'],
+    ...al.map(a => [a.n, a.processo || '', a.nome, a.sexo === 'F' ? 'Feminino' : 'Masculino', dataPT(a.nascimento), a.nee ? 'Sim' : 'Não', a.email || '', a.ee || '', a.contacto || ''])]]);
+  return folhas;
+}
+async function exportarExcel(t) {
+  await carregarXLSX();
+  const wb = XLSX.utils.book_new();
+  for (const [nome, linhas] of folhasTurma(t)) {
+    const ws = XLSX.utils.aoa_to_sheet(linhas);
+    ws['!cols'] = [{ wch: 6 }, { wch: 28 }];
+    XLSX.utils.book_append_sheet(wb, ws, nome.slice(0, 31));
+  }
+  const buf = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+  const curto = { 'Educação Física': 'EF', 'Oficina': 'Oficina', 'Cidadania e Desenvolvimento': 'Cidadania' }[t.disciplina] || 'Turma';
+  await entregarFicheiro(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${curto}_${t.nome.replace(/[^0-9A-Za-z]/g, '')}_${hojeISO()}.xlsx`);
 }
 
 /* ---------- arranque ---------- */
