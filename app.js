@@ -2,7 +2,8 @@
 /* Caderno EF: app de registo do professor de Educação Física.
    Os dados ficam só neste dispositivo (IndexedDB). Cópias de segurança em ficheiro JSON. */
 
-const VERSAO_APP = '0.4.0';
+const VERSAO_APP = '0.5.0';
+const DIAS_AUTO = 14; // aulas com mais de 2 semanas ficam registadas automaticamente
 const DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 const ESTADOS = ['P', 'F', 'FJ', 'D'];
@@ -76,7 +77,8 @@ function idade(nasc, ref) {
 function nomeCurto(nome) { const p = (nome || '').split(/\s+/).filter(Boolean); return p.length > 1 ? `${p[0]} ${p[p.length - 1]}` : (p[0] || ''); }
 const turma = id => D.turmas.find(t => t.id === id);
 function aluno(aid) { for (const t of D.turmas) { const a = t.alunos.find(x => x.id === aid); if (a) return [t, a]; } return [null, null]; }
-function aulasOrdenadas(t) { t.aulas.sort((a, b) => a.data.localeCompare(b.data)); t.aulas.forEach((a, i) => a.n = i + 1); return t.aulas; }
+function aulasOrdenadas(t) { t.aulas.sort((a, b) => a.data.localeCompare(b.data)); let i = 0; t.aulas.forEach(a => { a.n = a.faltaProf ? null : ++i; }); return t.aulas; }
+const numAula = a => a.faltaProf ? 'FP' : a.n;
 function slotDe(t, isoStr) { const wd = data(isoStr).getDay(); return t.horario.find(h => h.dia === wd) || null; }
 function semestreDe(isoStr) { return isoStr < '2027-02-01' ? 1 : 2; }
 function alunosAtivos(t) { return t.alunos.filter(a => a.ativo !== false).sort((a, b) => a.n - b.n); }
@@ -123,6 +125,7 @@ function estatAluno(t, aid, sem) {
   const c = { P: 0, F: 0, FJ: 0, D: 0, oc: 0, total: 0 };
   for (const a of t.aulas) {
     if (sem && a.sem !== sem) continue;
+    if (a.faltaProf) continue;
     const r = registo(t, a.data, aid);
     if (!r) continue;
     if (r.e) { c[r.e]++; c.total++; }
@@ -131,7 +134,7 @@ function estatAluno(t, aid, sem) {
   c.taxa = c.total ? (c.P + c.D) / c.total : null;
   return c;
 }
-function aulaRegistada(t, dataAula) { const p = t.presencas[dataAula]; return p ? Object.values(p).filter(r => r.e).length : 0; }
+function aulaRegistada(t, dataAula) { if (t.aulas.find(a => a.data === dataAula)?.faltaProf) return Infinity; const p = t.presencas[dataAula]; return p ? Object.values(p).filter(r => r.e).length : 0; }
 const pct = x => x == null ? '—' : `${Math.round(x * 100)}%`;
 
 /* ---------- navegação ---------- */
@@ -231,8 +234,8 @@ function ecraHoje(ecra, dia) {
     h += `<a class="cartao" href="#/aula/${t.id}/${a.data}"><div class="linha">
       <div class="hora">${esc(slot?.inicio || '')}</div>
       <div class="cresce"><div class="forte">${esc(t.nome)} · ${esc(t.disciplina)}</div>
-      <div class="peq">Aula ${a.n} · ${esc(slot?.sala || '')} · ${esc(a.sumario || 'sem sumário')}${a.progressao ? ' — ' + esc(a.progressao) : ''}</div></div>
-      ${n ? (n >= tot ? '<span class="etiqueta bom">registada</span>' : `<span class="etiqueta aviso">${n}/${tot}</span>`) : '<span class="etiqueta">por registar</span>'}
+      <div class="peq">${a.faltaProf ? 'Falta do professor' : `Aula ${a.n}`} · ${esc(slot?.sala || '')} · ${esc(a.sumario || 'sem sumário')}${a.progressao ? ' — ' + esc(a.progressao) : ''}</div></div>
+      ${a.faltaProf ? '<span class="etiqueta mau">falta do prof.</span>' : n ? (n >= tot ? '<span class="etiqueta bom">registada</span>' : `<span class="etiqueta aviso">${n}/${tot}</span>`) : '<span class="etiqueta">por registar</span>'}
     </div></a>`;
   }
   ecra.innerHTML = h;
@@ -247,7 +250,7 @@ function ecraTurmas(ecra) {
     const al = alunosAtivos(t);
     let P = 0, T = 0;
     for (const a of al) { const s = estatAluno(t, a.id); P += s.P + s.D; T += s.total; }
-    const dadas = t.aulas.filter(a => a.data <= hojeISO()).length;
+    const dadas = t.aulas.filter(a => a.data <= hojeISO() && !a.faltaProf).length;
     h += `<a class="cartao" href="#/turma/${t.id}"><div class="linha"><div class="cresce">
       <div class="forte">${esc(t.nome)}</div><div class="peq">${esc(t.disciplina)} · ${al.length} alunos · ${dadas}/${t.aulas.length} aulas</div></div>
       <div style="text-align:right"><div class="num-grande">${pct(T ? P / T : null)}</div><div class="peq">presença</div></div></div>
@@ -283,9 +286,9 @@ function ecraTurma(ecra, tid, sep) {
       for (const a of lista) {
         const n = aulaRegistada(t, a.data);
         h += `<a class="aluno" href="#/aula/${t.id}/${a.data}" style="color:inherit;text-decoration:none">
-          <span class="num">${a.n}</span><div class="nome"><span class="${a.data === hoje ? 'forte' : ''}">${esc(dataCurta(a.data))}</span>
+          <span class="num">${numAula(a)}</span><div class="nome"><span class="${a.data === hoje ? 'forte' : ''}">${esc(dataCurta(a.data))}</span>
           <span class="peq"> · ${esc(a.sumario || '—')}</span></div>
-          ${n ? '<span class="etiqueta bom">✓</span>' : a.data < hoje ? '<span class="etiqueta aviso">por registar</span>' : ''}</a>`;
+          ${a.faltaProf ? '<span class="etiqueta mau">falta do prof.</span>' : n ? '<span class="etiqueta bom">✓</span>' : a.data < hoje ? '<span class="etiqueta aviso">por registar</span>' : ''}</a>`;
       }
       h += '</div>';
     }
@@ -308,20 +311,43 @@ function ecraAula(ecra, tid, dia) {
   const a = t.aulas.find(x => x.data === dia);
   if (!a) { ecra.innerHTML = '<div class="vazio">Esta aula não existe no calendário da turma.</div>'; return; }
   const slot = slotDe(t, dia);
-  definirTopo(`${t.nome} · aula ${a.n}`, true);
+  definirTopo(`${t.nome} · ${a.faltaProf ? 'falta do professor' : 'aula ' + a.n}`, true);
   const mods = Object.keys(D.modalidades || {});
   const progs = a.sumario ? (D.modalidades[a.sumario] || []) : [];
   let h = `<div class="cartao"><div class="forte">${esc(t.nome)} · ${esc(t.disciplina)}</div>
-    <div class="peq">${esc(dataLonga(dia))}${slot ? ` · ${slot.inicio}–${slot.fim} · ${esc(slot.sala)}` : ''} · ${a.sem}.º semestre · aula n.º ${a.n}</div>
+    <div class="peq">${esc(dataLonga(dia))}${slot ? ` · ${slot.inicio}–${slot.fim} · ${esc(slot.sala)}` : ''} · ${a.sem}.º semestre · ${a.faltaProf ? 'falta do professor (não conta como aula dada)' : 'aula n.º ' + a.n}</div>
     ${a.auto ? '<p><span class="etiqueta aviso">Presenças preenchidas automaticamente (todos presentes)</span></p>' : ''}
     <label for="sumario">Sumário</label>
     <select id="sumario"><option value="">—</option>${[...new Set([...mods, a.sumario].filter(Boolean))].map(m => `<option ${m === a.sumario ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select>
     ${progs.length || a.progressao ? `<label for="progressao">Progressão</label><select id="progressao"><option value="">—</option>${[...new Set([...progs, a.progressao].filter(Boolean))].map(p => `<option ${p === a.progressao ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select>` : ''}
     <label for="obs-aula">Observações da aula</label><textarea id="obs-aula" rows="2">${esc(a.obs || '')}</textarea></div>`;
-  h += `<div class="botoes"><button class="prim" id="todos-p">Marcar restantes como presentes</button></div>
+  if (a.faltaProf) {
+    h += `<div class="cartao"><span class="etiqueta mau">Falta do professor</span><p class="peq">Esta aula não conta como dada nem para a assiduidade dos alunos.</p>
+      <button id="falta-prof">Anular falta do professor</button></div>
+      <div class="botoes"><button class="perigo" id="remover-aula">Remover esta aula do calendário</button></div>`;
+  } else {
+    h += `<div class="botoes"><button class="prim" id="todos-p">Marcar restantes como presentes</button><button id="falta-prof">Falta do professor</button></div>
     <div class="peq" id="contagem" style="margin:0 4px 6px"></div><div class="cartao" id="lista"></div>
     <div class="botoes"><button class="perigo" id="remover-aula">Remover esta aula do calendário</button></div>`;
+  }
   ecra.innerHTML = h;
+  const mudarFP = () => {
+    a.faltaProf = !a.faltaProf || undefined; delete a.auto;
+    if (a.faltaProf) delete t.presencas[dia];
+    aulasOrdenadas(t); guardar(); ecraAula(ecra, tid, dia);
+  };
+  $('#falta-prof').onclick = () => {
+    if (!a.faltaProf && aulaRegistada(t, dia)) confirmar('Marcar falta do professor? As presenças já registadas nesta aula são apagadas.', mudarFP);
+    else mudarFP();
+  };
+  $('#sumario').addEventListener('change', e => { a.sumario = e.target.value || undefined; a.progressao = undefined; guardar(); ecraAula(ecra, tid, dia); });
+  $('#progressao')?.addEventListener('change', e => { a.progressao = e.target.value || undefined; guardar(); });
+  $('#obs-aula').addEventListener('input', e => { a.obs = e.target.value || undefined; guardar(); });
+  $('#remover-aula').addEventListener('click', () => confirmar(`Remover a aula de ${dataLonga(dia)}? Os registos desta aula também são apagados.`, () => {
+    t.aulas = t.aulas.filter(x => x.data !== dia); delete t.presencas[dia]; aulasOrdenadas(t); guardar();
+    location.hash = `#/turma/${t.id}`;
+  }));
+  if (a.faltaProf) return;
 
   const desenharLista = () => {
     let l = '';
@@ -359,13 +385,6 @@ function ecraAula(ecra, tid, dia) {
     for (const al of alunosAtivos(t)) { const r = (p[al.id] ||= {}); if (!r.e) r.e = 'P'; }
     guardar(); desenharLista();
   });
-  $('#sumario').addEventListener('change', e => { a.sumario = e.target.value || undefined; a.progressao = undefined; guardar(); ecraAula(ecra, tid, dia); });
-  $('#progressao')?.addEventListener('change', e => { a.progressao = e.target.value || undefined; guardar(); });
-  $('#obs-aula').addEventListener('input', e => { a.obs = e.target.value || undefined; guardar(); });
-  $('#remover-aula').addEventListener('click', () => confirmar(`Remover a aula de ${dataLonga(dia)}? Os registos desta aula também são apagados.`, () => {
-    t.aulas = t.aulas.filter(x => x.data !== dia); delete t.presencas[dia]; aulasOrdenadas(t); guardar();
-    location.hash = `#/turma/${t.id}`;
-  }));
 }
 
 /* ---------- folha inferior ---------- */
@@ -500,8 +519,8 @@ function ecraDefinicoes(ecra) {
       <div class="botoes">${D.turmas.map(t => `<button data-exp="${t.id}">${esc(t.nome)} · ${esc({ 'Educação Física': 'EF', 'Oficina': 'Oficina', 'Cidadania e Desenvolvimento': 'Cidadania' }[t.disciplina] || t.disciplina)}</button>`).join('')}</div></div>
     <h2>Presenças</h2>
     <div class="cartao"><label style="display:flex;gap:10px;align-items:center;color:var(--texto)"><input type="checkbox" id="pres-auto" style="width:auto" ${D.config.presencaAuto ? 'checked' : ''}>
-      Quando uma aula passa sem registo, marcar todos os alunos como presentes</label>
-      <p class="peq">Só se aplica a aulas sem nenhuma presença marcada. Podes corrigir depois na aula.</p></div>
+      Aulas com mais de 2 semanas ficam registadas automaticamente</label>
+      <p class="peq">Passadas 2 semanas, os alunos sem registo ficam como presentes e a aula deixa de aparecer como por registar. Podes corrigir depois na aula. Aulas com falta do professor não são alteradas.</p></div>
     <h2>Avaliação</h2>
     <div class="cartao"><label for="afericao">Data de aferição da idade (FITescola)</label><input type="date" id="afericao" value="${esc(D.config.afericao)}"></div>
     <h2>Instalar</h2>
@@ -694,15 +713,15 @@ function folhasTurma(t) {
   // Presenças (mesma disposição do caderno: uma coluna por aula)
   const pres = [
     ['MAPA DE PRESENÇAS', `${t.nome} · ${t.disciplina} · ${D.anoLetivo || ''}`],
-    ['Legenda', 'P = Presente | F = Falta | FJ = Falta justificada | D = Dispensa'],
-    ['N.º da aula', '', ...aulas.map(a => a.n), '', '1.º S P', '1.º S F', '1.º S FJ', '1.º S D', '2.º S P', '2.º S F', '2.º S FJ', '2.º S D', 'Taxa global'],
+    ['Legenda', 'P = Presente | F = Falta | FJ = Falta justificada | D = Dispensa | FP = Falta do professor'],
+    ['N.º da aula', '', ...aulas.map(a => numAula(a)), '', '1.º S P', '1.º S F', '1.º S FJ', '1.º S D', '2.º S P', '2.º S F', '2.º S FJ', '2.º S D', 'Taxa global'],
     ['Nº', 'Nome completo', ...aulas.map(a => dataPT(a.data))],
   ];
   for (const a of al) {
     const s1 = estatAluno(t, a.id, 1), s2 = estatAluno(t, a.id, 2), g = estatAluno(t, a.id);
-    pres.push([a.n, a.nome, ...aulas.map(x => registo(t, x.data, a.id)?.e || ''), '', s1.P, s1.F, s1.FJ, s1.D, s2.P, s2.F, s2.FJ, s2.D, g.taxa == null ? '' : Math.round(g.taxa * 1000) / 10 + '%']);
+    pres.push([a.n, a.nome, ...aulas.map(x => x.faltaProf ? 'FP' : registo(t, x.data, a.id)?.e || ''), '', s1.P, s1.F, s1.FJ, s1.D, s2.P, s2.F, s2.FJ, s2.D, g.taxa == null ? '' : Math.round(g.taxa * 1000) / 10 + '%']);
   }
-  pres.push([], ['SUMÁRIO DA AULA', '', ...aulas.map(a => a.sumario || '')], ['PROGRESSÃO DA AULA', '', ...aulas.map(a => a.progressao || '')], ['Observações', '', ...aulas.map(a => a.obs || '')]);
+  pres.push([], ['SUMÁRIO DA AULA', '', ...aulas.map(a => a.faltaProf ? 'Falta do professor' : a.sumario || '')], ['PROGRESSÃO DA AULA', '', ...aulas.map(a => a.progressao || '')], ['Observações', '', ...aulas.map(a => a.obs || '')]);
   folhas.push(['Presenças', pres]);
   // Ocorrências
   const oc = [['Data', 'Aula', 'Nº', 'Nome', 'Registo', 'Ocorrências', 'Nota']];
@@ -766,14 +785,14 @@ async function exportarExcel(t) {
 /* ---------- aulas passadas sem registo: todos presentes ---------- */
 function preencherAulasPassadas() {
   if (!D || !D.config.presencaAuto) return 0;
-  const hoje = hojeISO(); let n = 0;
+  const limite = somaDias(hojeISO(), -DIAS_AUTO); let n = 0;
   for (const t of D.turmas) for (const a of t.aulas) {
-    if (a.data >= hoje) continue;
-    const p = t.presencas[a.data];
-    if (p && Object.values(p).some(r => r.e)) continue;
+    if (a.faltaProf || a.data > limite) continue;
     const reg = (t.presencas[a.data] ||= {});
-    for (const al of alunosAtivos(t)) { const r = (reg[al.id] ||= {}); r.e = 'P'; }
-    a.auto = true; n++;
+    const vazia = !Object.values(reg).some(r => r.e);
+    let mudou = false;
+    for (const al of alunosAtivos(t)) { const r = (reg[al.id] ||= {}); if (!r.e) { r.e = 'P'; mudou = true; } }
+    if (mudou) { if (vazia) a.auto = true; n++; }
   }
   return n;
 }
