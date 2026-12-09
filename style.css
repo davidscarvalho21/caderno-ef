@@ -117,3 +117,16 @@ td.nomecel { min-width: 120px; }
   .cartao { box-shadow: none; }
   .folha-teste li { break-inside: avoid; }
 }
+
+/* registo por exceção: botões grandes para o pavilhão */
+.lista-aula .aluno { padding: 10px 0; }
+.lista-aula .aluno .nome { font-size: 1.02rem; }
+.lista-aula .estados { gap: 6px; }
+.lista-aula .estados button { width: 50px; min-height: 46px; font-size: .95rem; }
+.lista-aula .oc { width: 46px; min-height: 46px; }
+.lista-aula .aluno.est-P .num { color: var(--p); font-weight: 700; }
+.lista-aula .aluno.est-F { background: #fbeceb; }
+.lista-aula .aluno.est-FJ { background: #fdf3e3; }
+.lista-aula .aluno.est-D { background: #e9f0fa; }
+.lista-aula .aluno.est-F, .lista-aula .aluno.est-FJ, .lista-aula .aluno.est-D { margin: 0 -10px; padding-left: 10px; padding-right: 10px; border-radius: 8px; }
+.aviso-excecao { background: var(--verde-claro); border: 1px solid #bfdcd5; }

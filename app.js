@@ -2,7 +2,7 @@
 /* Caderno EF: app de registo do professor de Educação Física.
    Os dados ficam só neste dispositivo (IndexedDB). Cópias de segurança em ficheiro JSON. */
 
-const VERSAO_APP = '0.6.0';
+const VERSAO_APP = '0.7.0';
 const DIAS_AUTO = 14; // aulas com mais de 2 semanas ficam registadas automaticamente
 const DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -258,7 +258,7 @@ function ligarImportacao() {
   });
 }
 function normalizar(x) {
-  x.config = Object.assign({ afericao: '2026-10-01', ultimaCopia: null, presencaAuto: true }, x.config || {});
+  x.config = Object.assign({ afericao: '2026-10-01', ultimaCopia: null, presencaAuto: true, registoExcecao: true }, x.config || {});
   for (const t of x.turmas) {
     t.aval ||= {}; t.aval['1'] ||= {}; t.aval['2'] ||= {};
     for (const k of ['1', '2']) { const v = t.aval[k]; v.mod ||= {}; v.emp ||= {}; v.conh ||= {}; v.final ||= {}; }
@@ -454,8 +454,9 @@ function ecraAula(ecra, tid, dia) {
       <button id="falta-prof">Anular falta do professor</button></div>
       <div class="botoes"><button class="perigo" id="remover-aula">Remover esta aula do calendário</button></div>`;
   } else {
-    h += `<div class="botoes"><button class="prim" id="todos-p">Marcar restantes como presentes</button><button id="falta-prof">Falta do professor</button></div>
-    <div class="peq" id="contagem" style="margin:0 4px 6px"></div><div class="cartao" id="lista"></div>
+    h += `<div class="botoes"><button class="prim" id="todos-p">${D.config.registoExcecao ? 'Guardar: todos presentes' : 'Marcar restantes como presentes'}</button><button id="falta-prof">Falta do professor</button></div>
+    <div id="aviso-excecao"></div>
+    <div class="peq" id="contagem" style="margin:0 4px 6px"></div><div class="cartao ${D.config.registoExcecao ? 'lista-aula' : ''}" id="lista"></div>
     <div class="botoes"><button class="perigo" id="remover-aula">Remover esta aula do calendário</button></div>`;
   }
   ecra.innerHTML = h;
@@ -477,6 +478,14 @@ function ecraAula(ecra, tid, dia) {
   }));
   if (a.faltaProf) return;
 
+  // Registo por exceção: quem não tem registo conta como presente; só se marca F, FJ ou D.
+  const excecao = !!D.config.registoExcecao;
+  const botoesEstado = excecao ? ['F', 'FJ', 'D'] : ESTADOS;
+  const porRegistar = () => alunosAtivos(t).filter(al => !registo(t, dia, al.id)?.e);
+  const presentesRestantes = () => {
+    const p = (t.presencas[dia] ||= {});
+    for (const al of alunosAtivos(t)) { const r = (p[al.id] ||= {}); if (!r.e) { r.e = 'P'; marca('p', t.id, dia, al.id); } }
+  };
   const desenharLista = () => {
     let l = '';
     const c = { P: 0, F: 0, FJ: 0, D: 0, sem: 0 };
@@ -484,13 +493,21 @@ function ecraAula(ecra, tid, dia) {
       const r = registo(t, dia, al.id) || {};
       if (r.e) c[r.e]++; else c.sem++;
       const ocTxt = [...(r.oc || []), r.nota].filter(Boolean).join(' · ');
-      l += `<div class="aluno" data-aid="${al.id}"><span class="num">${al.n}</span>
+      const estado = r.e || (excecao ? 'P' : '');
+      l += `<div class="aluno ${excecao ? 'est-' + estado : ''}" data-aid="${al.id}"><span class="num">${al.n}</span>
         <div class="nome"><a href="#/aluno/${al.id}">${esc(nomeCurto(al.nome))}</a>${al.nee ? ' <span class="etiqueta aviso">NEE</span>' : ''}${ocTxt ? `<small>${esc(ocTxt)}</small>` : ''}</div>
-        <div class="estados">${ESTADOS.map(e => `<button data-e="${e}" class="${r.e === e ? 'on' : ''}" aria-label="${NOME_ESTADO[e]}">${e}</button>`).join('')}</div>
+        <div class="estados">${botoesEstado.map(e => `<button data-e="${e}" class="${r.e === e ? 'on' : ''}" aria-label="${NOME_ESTADO[e]}">${e}</button>`).join('')}</div>
         <button class="oc ${ocTxt ? 'tem' : ''}" aria-label="Ocorrência">⚑</button></div>`;
     }
     $('#lista').innerHTML = l || '<div class="vazio">Sem alunos.</div>';
-    $('#contagem').textContent = `${c.P} presentes · ${c.F} faltas · ${c.FJ} justificadas · ${c.D} dispensas${c.sem ? ` · ${c.sem} por marcar` : ''}`;
+    if (excecao) {
+      const falta = c.sem;
+      $('#todos-p').hidden = !falta;
+      $('#aviso-excecao').innerHTML = falta ? `<div class="cartao peq aviso-excecao">Aula ainda não registada. Todos contam como presentes: toca só em quem faltou ou está dispensado. Ao marcar o primeiro, os restantes ficam guardados como presentes.</div>` : '';
+      $('#contagem').textContent = `${c.P + c.sem} presentes · ${c.F} faltas · ${c.FJ} justificadas · ${c.D} dispensas${falta ? ' (por guardar)' : ''}`;
+    } else {
+      $('#contagem').textContent = `${c.P} presentes · ${c.F} faltas · ${c.FJ} justificadas · ${c.D} dispensas${c.sem ? ` · ${c.sem} por marcar` : ''}`;
+    }
   };
   desenharLista();
 
@@ -500,19 +517,22 @@ function ecraAula(ecra, tid, dia) {
     if (e.target.matches('.estados button')) {
       const p = (t.presencas[dia] ||= {});
       const r = (p[aid] ||= {});
-      r.e = r.e === e.target.dataset.e ? undefined : e.target.dataset.e;
+      if (excecao) {
+        r.e = r.e === e.target.dataset.e ? 'P' : e.target.dataset.e;
+        marca('p', t.id, dia, aid);
+        if (porRegistar().length) presentesRestantes();
+      } else {
+        r.e = r.e === e.target.dataset.e ? undefined : e.target.dataset.e;
+        if (!r.e && !r.oc?.length && !r.nota) delete p[aid];
+        marca('p', t.id, dia, aid);
+      }
       delete a.auto;
-      if (!r.e && !r.oc?.length && !r.nota) delete p[aid];
-      marca('p', t.id, dia, aid); guardar(); desenharLista();
+      guardar(); desenharLista();
     } else if (e.target.matches('.oc')) {
       abrirOcorrencia(t, dia, aid, desenharLista);
     }
   });
-  $('#todos-p').addEventListener('click', () => {
-    const p = (t.presencas[dia] ||= {});
-    for (const al of alunosAtivos(t)) { const r = (p[al.id] ||= {}); if (!r.e) { r.e = 'P'; marca('p', t.id, dia, al.id); } }
-    guardar(); desenharLista();
-  });
+  $('#todos-p').addEventListener('click', () => { presentesRestantes(); guardar(); desenharLista(); });
 }
 
 /* ---------- folha inferior ---------- */
@@ -654,7 +674,10 @@ function ecraDefinicoes(ecra) {
     <h2>Presenças</h2>
     <div class="cartao"><label style="display:flex;gap:10px;align-items:center;color:var(--texto)"><input type="checkbox" id="pres-auto" style="width:auto" ${D.config.presencaAuto ? 'checked' : ''}>
       Aulas com mais de 2 semanas ficam registadas automaticamente</label>
-      <p class="peq">Passadas 2 semanas, os alunos sem registo ficam como presentes e a aula deixa de aparecer como por registar. Podes corrigir depois na aula. Aulas com falta do professor não são alteradas.</p></div>
+      <p class="peq">Passadas 2 semanas, os alunos sem registo ficam como presentes e a aula deixa de aparecer como por registar. Podes corrigir depois na aula. Aulas com falta do professor não são alteradas.</p>
+      <label style="display:flex;gap:10px;align-items:center;color:var(--texto)"><input type="checkbox" id="reg-excecao" style="width:auto" ${D.config.registoExcecao ? 'checked' : ''}>
+      Registo por exceção (marcar só faltas e dispensas)</label>
+      <p class="peq">Na aula, todos contam como presentes e só tocas em quem faltou (F), tem falta justificada (FJ) ou está dispensado (D). Tocar outra vez volta a presente. Desliga para usar os quatro botões P, F, FJ e D.</p></div>
     <h2>Avaliação</h2>
     <div class="cartao"><label for="afericao">Data de aferição da idade (FITescola)</label><input type="date" id="afericao" value="${esc(D.config.afericao)}"></div>
     <h2>Instalar</h2>
@@ -720,6 +743,7 @@ function ecraDefinicoes(ecra) {
     el.innerHTML = ok ? '✓ O browser não apaga estes dados sozinho.' : '⚠ O browser pode apagar estes dados se faltar espaço. Instala a app no ecrã principal para os proteger.';
   })();
   ecra.querySelectorAll('[data-exp]').forEach(b => b.onclick = async () => { b.disabled = true; try { await exportarExcel(turma(b.dataset.exp)); } catch (e) { $('#msg').textContent = 'Erro: ' + e.message; } b.disabled = false; });
+  $('#reg-excecao').onchange = e => { D.config.registoExcecao = e.target.checked; guardar(); };
   $('#pres-auto').onchange = e => { D.config.presencaAuto = e.target.checked; if (e.target.checked) preencherAulasPassadas(); guardar(); };
   $('#afericao').onchange = e => { if (e.target.value) { D.config.afericao = e.target.value; guardar(); } };
   $('#instalar').onclick = async () => { if (pedidoInstalacao) { pedidoInstalacao.prompt(); pedidoInstalacao = null; } };

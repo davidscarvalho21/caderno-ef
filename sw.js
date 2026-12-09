@@ -1,4 +1,4 @@
-const CACHE = 'caderno-ef-v6';
+const CACHE = 'caderno-ef-v7';
 const FILES = ['./', './index.html', './app.js', './dados-fixos.js', './xlsx.full.min.js', './style.css', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
