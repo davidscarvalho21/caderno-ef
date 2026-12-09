@@ -2,7 +2,7 @@
 /* Caderno EF: app de registo do professor de Educação Física.
    Os dados ficam só neste dispositivo (IndexedDB). Cópias de segurança em ficheiro JSON. */
 
-const VERSAO_APP = '0.9.1';
+const VERSAO_APP = '0.10.0';
 const DIAS_AUTO = 14; // aulas com mais de 2 semanas ficam registadas automaticamente
 const DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -915,8 +915,21 @@ function ecraAvaliacao(ecra, tid, sem) {
       <td class="forte" data-c="prop"></td>
       <td><select data-k="final" style="width:64px"><option value=""></option>${[1, 2, 3, 4, 5].map(n => `<option ${av.final[a.id] === n ? 'selected' : ''}>${n}</option>`).join('')}</select></td></tr>`;
   }
-  h += '</tbody></table></div>';
+  h += `</tbody></table></div>
+    <div class="cartao"><div class="forte">Resultados de um teste no Google Forms</div>
+      <p class="peq">No formulário: Respostas › ⋮ › Transferir respostas (.csv). Escolhe aqui esse ficheiro (ou o Excel da folha de respostas). A percentagem de cada aluno da turma ${esc(t.nome)} entra em Conhecimentos do ${sem}.º semestre.</p>
+      <label class="botao" style="display:inline-block">Importar resultados<input type="file" id="imp-forms" accept=".csv,.xlsx,.xls,text/csv" hidden></label>
+      <p class="peq" id="msg-forms"></p></div>`;
   ecra.innerHTML = h;
+  $('#imp-forms').onchange = async e => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    $('#msg-forms').textContent = 'A ler o ficheiro…';
+    try {
+      const linhas = await lerResultadosForms(f);
+      $('#msg-forms').textContent = '';
+      previsaoResultados(t, sem, linhas, () => ecraAvaliacao(ecra, tid, sem));
+    } catch (err) { $('#msg-forms').textContent = 'Não foi possível ler o ficheiro: ' + err.message; }
+  };
   const atualizar = tr => {
     const [, a] = aluno(tr.dataset.aid);
     const r = resumoAval(t, a, sem);
@@ -936,6 +949,68 @@ function ecraAvaliacao(ecra, tid, sem) {
   };
   ecra.querySelector('tbody').addEventListener('input', mudar);
   ecra.querySelector('tbody').addEventListener('change', mudar);
+}
+
+/* ---------- importar resultados de testes do Google Forms ---------- */
+const normTurma = x => String(x || '').toLowerCase().normalize('NFD').replace(/[^0-9a-z]/g, '');
+async function lerResultadosForms(ficheiro) {
+  await carregarXLSX();
+  const csv = /\.csv$/i.test(ficheiro.name) || ficheiro.type === 'text/csv';
+  const wb = csv ? XLSX.read(await ficheiro.text(), { type: 'string', raw: true }) : XLSX.read(await ficheiro.arrayBuffer(), { type: 'array' });
+  const ws = wb.Sheets[wb.SheetNames[0]];
+  const tab = XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: '' });
+  if (tab.length < 2) throw new Error('o ficheiro não tem respostas');
+  const cab = tab[0].map(c => String(c).trim());
+  const achar = re => cab.findIndex(c => re.test(c));
+  const cN = cab.findIndex(c => ['n', 'no', 'nº', 'n°', 'numero', 'número'].includes(c.toLowerCase().replace(/[\s.:]/g, '')));
+  const col = { pont: achar(/pontua|score|classifica/i), turma: achar(/^turma/i), nome: achar(/^nome/i), email: achar(/e-?mail/i), n: cN };
+  if (col.pont < 0) throw new Error('não encontrei a coluna "Pontuação". Confirma que é um questionário com correção automática.');
+  if (col.n < 0) throw new Error('não encontrei a coluna "N.º" do aluno');
+  const linhas = [];
+  for (const l of tab.slice(1)) {
+    if (!l.some(x => String(x).trim())) continue;
+    const ptxt = String(l[col.pont]).trim();
+    let pct = null;
+    const m = ptxt.match(/^([\d.,]+)\s*\/\s*([\d.,]+)/);
+    if (m) { const a = +m[1].replace(',', '.'), b = +m[2].replace(',', '.'); if (b > 0) pct = a / b * 100; }
+    else if (/%\s*$/.test(ptxt)) pct = +ptxt.replace('%', '').replace(',', '.');
+    linhas.push({ n: parseInt(String(l[col.n]).replace(/\D/g, ''), 10), turma: col.turma >= 0 ? String(l[col.turma]) : '', nome: col.nome >= 0 ? String(l[col.nome]).trim() : '', email: col.email >= 0 ? String(l[col.email]).trim() : '', pontuacao: ptxt, pct: pct == null || isNaN(pct) ? null : Math.round(pct * 10) / 10 });
+  }
+  return linhas;
+}
+function previsaoResultados(t, sem, linhas, depois) {
+  const av = t.aval[sem];
+  const daTurma = linhas.filter(l => !l.turma || normTurma(l.turma) === normTurma(t.nome));
+  const outras = linhas.length - daTurma.length;
+  const porAluno = new Map(), semAluno = [];
+  for (const l of daTurma) {
+    const a = alunosAtivos(t).find(x => x.n === l.n);
+    if (!a || l.pct == null) { semAluno.push(l); continue; }
+    porAluno.set(a.id, l); // fica a resposta mais recente (as linhas vêm por ordem de envio)
+  }
+  const faltam = alunosAtivos(t).filter(a => !porAluno.has(a.id));
+  const linhasHtml = alunosAtivos(t).filter(a => porAluno.has(a.id)).map(a => {
+    const l = porAluno.get(a.id), atual = av.conh[a.id];
+    return `<tr><td>${a.n}</td><td>${esc(nomeCurto(a.nome))}${l.nome && normTurma(l.nome).slice(0, 4) !== normTurma(a.nome).slice(0, 4) ? `<div class="peq" style="color:var(--fj)">no Forms: ${esc(l.nome)}</div>` : ''}</td>
+      <td class="forte">${f1(l.pct)}%</td><td class="peq">${atual == null ? '—' : f1(atual) + '%'}</td></tr>`;
+  }).join('');
+  const f = abrirFolha(`<div class="forte">Resultados para ${esc(t.nome)} · ${sem}.º semestre</div>
+    <p class="peq">${porAluno.size} alunos com resultado${outras ? ` · ${outras} respostas de outras turmas ignoradas` : ''}. Os nomes a laranja não coincidem com o aluno desse n.º: confirma antes de registar.</p>
+    ${porAluno.size ? `<div class="tabela"><table><thead><tr><th>N.º</th><th>Aluno</th><th>Teste</th><th>Atual</th></tr></thead><tbody>${linhasHtml}</tbody></table></div>` : ''}
+    ${semAluno.length ? `<p class="peq"><b>Respostas sem aluno correspondente (${semAluno.length}):</b> ${semAluno.map(l => esc(`${l.nome || l.email || '?'} (n.º ${isNaN(l.n) ? '?' : l.n}${l.pct == null ? ', sem pontuação' : ''})`)).join('; ')}</p>` : ''}
+    ${faltam.length ? `<p class="peq"><b>Não responderam (${faltam.length}):</b> ${faltam.map(a => `${a.n} ${esc(nomeCurto(a.nome))}`).join(', ')}</p>` : ''}
+    <label style="display:flex;gap:10px;align-items:center;color:var(--texto)"><input type="checkbox" id="subst" style="width:auto" checked> Substituir valores de Conhecimentos que já existem</label>
+    <div class="botoes"><button id="cancelar">Cancelar</button><button class="prim" id="ok" ${porAluno.size ? '' : 'disabled'}>Registar ${porAluno.size} resultados</button></div>`);
+  $('#cancelar', f).onclick = fecharFolha;
+  $('#ok', f).onclick = () => {
+    const subst = $('#subst', f).checked; let n = 0;
+    for (const [aid, l] of porAluno) {
+      if (!subst && av.conh[aid] != null) continue;
+      av.conh[aid] = Math.max(0, Math.min(100, l.pct)); marca('v', t.id, sem, 'conh', aid); n++;
+    }
+    guardar(); fecharFolha(); depois();
+    const msg = $('#msg-forms'); if (msg) msg.textContent = `${n} resultados registados em Conhecimentos.`;
+  };
 }
 
 function ecraModalidade(ecra, tid, sem, mod) {
