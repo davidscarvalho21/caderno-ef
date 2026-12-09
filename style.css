@@ -130,3 +130,7 @@ td.nomecel { min-width: 120px; }
 .lista-aula .aluno.est-D { background: #e9f0fa; }
 .lista-aula .aluno.est-F, .lista-aula .aluno.est-FJ, .lista-aula .aluno.est-D { margin: 0 -10px; padding-left: 10px; padding-right: 10px; border-radius: 8px; }
 .aviso-excecao { background: var(--verde-claro); border: 1px solid #bfdcd5; }
+.icone-x { width: 40px; padding: 7px 0; color: var(--f); }
+.slot { display: grid; grid-template-columns: 1fr 1fr 44px; gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--linha); }
+.slot [data-c="dia"] { grid-column: 1; } .slot [data-c="sala"] { grid-column: 2; } .slot .icone-x { grid-column: 3; grid-row: 1; }
+.slot [data-c="inicio"] { grid-column: 1; grid-row: 2; } .slot [data-c="fim"] { grid-column: 2; grid-row: 2; }
