@@ -2,7 +2,7 @@
 /* Caderno EF: app de registo do professor de Educação Física.
    Os dados ficam só neste dispositivo (IndexedDB). Cópias de segurança em ficheiro JSON. */
 
-const VERSAO_APP = '0.5.0';
+const VERSAO_APP = '0.6.0';
 const DIAS_AUTO = 14; // aulas com mais de 2 semanas ficam registadas automaticamente
 const DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -21,12 +21,27 @@ let D = null; // estado completo
 
 /* ---------- armazenamento ---------- */
 const BD = {
+  _db: null,
   abrir() {
-    return new Promise((ok, erro) => {
-      const r = indexedDB.open('caderno-ef', 1);
-      r.onupgradeneeded = () => r.result.createObjectStore('estado');
+    return this._db ||= new Promise((ok, erro) => {
+      const r = indexedDB.open('caderno-ef', 2);
+      r.onupgradeneeded = () => {
+        const db = r.result;
+        if (!db.objectStoreNames.contains('estado')) db.createObjectStore('estado');
+        if (!db.objectStoreNames.contains('copias')) db.createObjectStore('copias');
+      };
       r.onsuccess = () => ok(r.result);
-      r.onerror = () => erro(r.error);
+      r.onerror = () => { this._db = null; erro(r.error); };
+    });
+  },
+  async pedido(loja, modo, f) {
+    const db = await this.abrir();
+    return new Promise((ok, erro) => {
+      const tx = db.transaction(loja, modo);
+      const r = f(tx.objectStore(loja));
+      tx.oncomplete = () => ok(r?.result);
+      tx.onerror = () => erro(tx.error);
+      tx.onabort = () => erro(tx.error || new Error('operação cancelada'));
     });
   },
   async ler() {
@@ -56,6 +71,51 @@ function guardar() {
     try { await BD.escrever(D); el.textContent = 'guardado'; }
     catch (e) { el.textContent = 'erro ao guardar'; console.error(e); }
   }, 250);
+}
+/* Marca a hora de cada alteração, para juntar dados de dois aparelhos sem perder registos. */
+function marca(...partes) { (D.mt ||= {})[partes.join('|')] = Date.now(); }
+
+/* ---------- cópias automáticas (dentro do dispositivo) ---------- */
+const COPIAS_DIARIAS = 14, COPIAS_PONTUAIS = 6;
+const Copias = {
+  async listar() {
+    const chaves = await BD.pedido('copias', 'readonly', s => s.getAllKeys());
+    const vals = await BD.pedido('copias', 'readonly', s => s.getAll());
+    return chaves.map((k, i) => ({ chave: k, ...vals[i] })).sort((a, b) => b.quando.localeCompare(a.quando));
+  },
+  async ler(chave) { return BD.pedido('copias', 'readonly', s => s.get(chave)); },
+  async guardar(chave, motivo) {
+    if (!D) return;
+    await BD.pedido('copias', 'readwrite', s => s.put({ quando: new Date().toISOString(), motivo, resumo: resumoDados(D), dados: D }, chave));
+    await this.limpar();
+  },
+  async limpar() {
+    const todas = await this.listar();
+    const apagar = [
+      ...todas.filter(c => c.chave.startsWith('d:')).slice(COPIAS_DIARIAS),
+      ...todas.filter(c => c.chave.startsWith('x:')).slice(COPIAS_PONTUAIS),
+    ];
+    if (apagar.length) await BD.pedido('copias', 'readwrite', s => apagar.forEach(c => s.delete(c.chave)));
+  },
+  // Uma cópia por dia, feita na primeira vez que a app abre nesse dia (guarda o estado com que o dia começou).
+  async diaria() {
+    const chave = 'd:' + hojeISO();
+    if (D && !(await BD.pedido('copias', 'readonly', s => s.getKey(chave)))) await this.guardar(chave, 'Cópia diária automática');
+  },
+  // Antes de importar, juntar ou restaurar.
+  async pontual(motivo) { await this.guardar('x:' + new Date().toISOString(), motivo); },
+};
+function resumoDados(X) {
+  let pres = 0, fit = 0, aval = 0;
+  for (const t of X.turmas || []) {
+    for (const p of Object.values(t.presencas || {})) pres += Object.values(p).filter(r => r.e).length;
+    for (const s of Object.values(t.fit || {})) fit += Object.keys(s).length;
+    for (const s of Object.values(t.aval || {})) aval += Object.values(s.mod || {}).reduce((n, m) => n + Object.keys(m).length, 0);
+  }
+  return { pres, fit, aval };
+}
+async function protegerArmazenamento() {
+  try { if (navigator.storage?.persist && !(await navigator.storage.persisted())) await navigator.storage.persist(); } catch (e) { console.warn(e); }
 }
 
 /* ---------- utilitários ---------- */
@@ -174,10 +234,16 @@ function ecraBoasVindas() {
     <label class="botao prim" style="display:inline-block;color:#fff;background:var(--verde)">Importar ficheiro de dados
       <input type="file" id="importar" accept=".json,application/json" hidden></label>
     <p class="peq" id="msg-importar"></p>
+    <div id="restaurar-ultima"></div>
   </div>`;
 }
 function ligarImportacao() {
   const inp = $('#importar'); if (!inp) return;
+  Copias.listar().then(lista => {
+    const c = lista[0]; const el = $('#restaurar-ultima'); if (!c || !el) return;
+    el.innerHTML = `<p class="peq">Há uma cópia automática neste aparelho, de ${esc(new Date(c.quando).toLocaleString('pt-PT', { dateStyle: 'short', timeStyle: 'short' }))}.</p><button id="rest-ultima">Restaurar essa cópia</button>`;
+    $('#rest-ultima').onclick = async () => { D = normalizar(c.dados); await BD.escrever(D); location.hash = '#/'; encaminhar(); };
+  }).catch(console.error);
   inp.addEventListener('change', async () => {
     const f = inp.files[0]; if (!f) return;
     try {
@@ -186,7 +252,7 @@ function ligarImportacao() {
       D = normalizar(novo);
       preencherAulasPassadas();
       await BD.escrever(D);
-      if (navigator.storage?.persist) navigator.storage.persist();
+      protegerArmazenamento();
       location.hash = '#/'; encaminhar();
     } catch (e) { $('#msg-importar').textContent = 'Não foi possível ler o ficheiro: ' + e.message; }
   });
@@ -200,6 +266,68 @@ function normalizar(x) {
     aulasOrdenadas(t);
   }
   return x;
+}
+
+/* ---------- juntar dados de dois aparelhos ----------
+   Cada registo (aula, presença, valor FIT, critério de matéria, empenho, conhecimentos, nível final) é comparado
+   um a um. Fica a versão alterada mais recentemente; registos sem data de alteração ficam com a versão deste
+   aparelho, e o que só existe na cópia é acrescentado. Aulas removidas num aparelho são removidas no outro. */
+function planoDados(X) {
+  const m = new Map();
+  const pôr = (partes, v) => m.set(partes.join('|'), { partes, v });
+  for (const t of X.turmas) {
+    for (const a of t.aulas) { const { n, ...resto } = a; pôr(['a', t.id, a.data], resto); }
+    for (const [dia, p] of Object.entries(t.presencas || {})) for (const [aid, r] of Object.entries(p)) pôr(['p', t.id, dia, aid], r);
+    for (const [sem, s] of Object.entries(t.fit || {})) for (const [aid, reg] of Object.entries(s)) for (const [k, v] of Object.entries(reg)) if (v != null) pôr(['f', t.id, sem, aid, k], v);
+    for (const [sem, av] of Object.entries(t.aval || {})) {
+      for (const [mod, porAluno] of Object.entries(av.mod || {})) for (const [aid, arr] of Object.entries(porAluno)) (arr || []).forEach((v, i) => { if (v) pôr(['m', t.id, sem, mod, aid, i], v); });
+      for (const k of ['emp', 'conh', 'final']) for (const [aid, v] of Object.entries(av[k] || {})) if (v != null) pôr(['v', t.id, sem, k, aid], v);
+    }
+  }
+  return m;
+}
+function juntarDados(L, R) {
+  L.mt ||= {}; R.mt ||= {};
+  // turmas e alunos que só existem na cópia
+  for (const tr of R.turmas) {
+    const tl = L.turmas.find(t => t.id === tr.id);
+    if (!tl) { L.turmas.push(Object.assign(structuredClone(tr), { aulas: [], presencas: {} })); continue; }
+    for (const a of tr.alunos) if (!tl.alunos.some(x => x.id === a.id)) tl.alunos.push(structuredClone(a));
+  }
+  const pl = planoDados(L), pr = planoDados(R);
+  const chaves = new Set([...pl.keys(), ...pr.keys(), ...Object.keys(R.mt).filter(k => pl.has(k))]);
+  const final = new Map(); const c = { novos: 0, atualizados: 0, removidos: 0 };
+  for (const k of chaves) {
+    const lt = L.mt[k] || 0, rt = R.mt[k] || 0;
+    const el = pl.get(k), er = pr.get(k);
+    const ganha = rt > lt ? er : lt > rt ? el : (el || er);
+    if (rt > lt) L.mt[k] = rt;
+    if (ganha) final.set(k, ganha);
+    if (!el && ganha) c.novos++;
+    else if (el && !ganha) c.removidos++;
+    else if (el && ganha && JSON.stringify(el.v) !== JSON.stringify(ganha.v)) c.atualizados++;
+  }
+  // reconstruir os dados deste aparelho a partir do resultado
+  const porTurma = new Map(L.turmas.map(t => [t.id, t]));
+  for (const t of L.turmas) {
+    t.aulas = []; t.presencas = {}; t.fit = { 1: {}, 2: {} };
+    for (const s of ['1', '2']) Object.assign(t.aval[s] ||= {}, { mod: {}, emp: {}, conh: {}, final: {} });
+  }
+  for (const { partes: [tipo, tid, ...p], v } of final.values()) {
+    const t = porTurma.get(tid); if (!t) continue;
+    if (tipo === 'a') t.aulas.push(structuredClone(v));
+    else if (tipo === 'p') (t.presencas[p[0]] ||= {})[p[1]] = structuredClone(v);
+    else if (tipo === 'f') ((t.fit[p[0]] ||= {})[p[1]] ||= {})[p[2]] = v;
+    else if (tipo === 'm') (((t.aval[p[0]] ||= { mod: {}, emp: {}, conh: {}, final: {} }).mod[p[1]] ||= {})[p[2]] ||= [])[+p[3]] = v;
+    else if (tipo === 'v') ((t.aval[p[0]] ||= { mod: {}, emp: {}, conh: {}, final: {} })[p[1]] ||= {})[p[2]] = v;
+  }
+  for (const t of L.turmas) {
+    const validas = new Set(t.aulas.filter(a => !a.faltaProf).map(a => a.data));
+    for (const dia of Object.keys(t.presencas)) if (!validas.has(dia)) delete t.presencas[dia];
+    aulasOrdenadas(t);
+  }
+  if (R.config?.ultimaCopia && (!L.config.ultimaCopia || R.config.ultimaCopia > L.config.ultimaCopia)) L.config.ultimaCopia = R.config.ultimaCopia;
+  return c;
 }
 
 /* ---------- ecrã: hoje ---------- */
@@ -300,7 +428,7 @@ function ecraTurma(ecra, tid, sep) {
   $('#exp-xlsx').onclick = async () => { $('#msg-exp').textContent = 'A preparar o ficheiro…'; try { await exportarExcel(t); $('#msg-exp').textContent = 'Ficheiro exportado.'; } catch (e) { $('#msg-exp').textContent = 'Erro: ' + e.message; } };
   $('#add-aula')?.addEventListener('click', () => {
     const v = $('#nova-aula').value; if (!v) return;
-    if (!t.aulas.some(a => a.data === v)) { t.aulas.push({ data: v, sem: semestreDe(v) }); aulasOrdenadas(t); guardar(); }
+    if (!t.aulas.some(a => a.data === v)) { t.aulas.push({ data: v, sem: semestreDe(v) }); marca('a', t.id, v); aulasOrdenadas(t); guardar(); }
     location.hash = `#/aula/${t.id}/${v}`;
   });
 }
@@ -334,17 +462,17 @@ function ecraAula(ecra, tid, dia) {
   const mudarFP = () => {
     a.faltaProf = !a.faltaProf || undefined; delete a.auto;
     if (a.faltaProf) delete t.presencas[dia];
-    aulasOrdenadas(t); guardar(); ecraAula(ecra, tid, dia);
+    marca('a', t.id, dia); aulasOrdenadas(t); guardar(); ecraAula(ecra, tid, dia);
   };
   $('#falta-prof').onclick = () => {
     if (!a.faltaProf && aulaRegistada(t, dia)) confirmar('Marcar falta do professor? As presenças já registadas nesta aula são apagadas.', mudarFP);
     else mudarFP();
   };
-  $('#sumario').addEventListener('change', e => { a.sumario = e.target.value || undefined; a.progressao = undefined; guardar(); ecraAula(ecra, tid, dia); });
-  $('#progressao')?.addEventListener('change', e => { a.progressao = e.target.value || undefined; guardar(); });
-  $('#obs-aula').addEventListener('input', e => { a.obs = e.target.value || undefined; guardar(); });
+  $('#sumario').addEventListener('change', e => { a.sumario = e.target.value || undefined; a.progressao = undefined; marca('a', t.id, dia); guardar(); ecraAula(ecra, tid, dia); });
+  $('#progressao')?.addEventListener('change', e => { a.progressao = e.target.value || undefined; marca('a', t.id, dia); guardar(); });
+  $('#obs-aula').addEventListener('input', e => { a.obs = e.target.value || undefined; marca('a', t.id, dia); guardar(); });
   $('#remover-aula').addEventListener('click', () => confirmar(`Remover a aula de ${dataLonga(dia)}? Os registos desta aula também são apagados.`, () => {
-    t.aulas = t.aulas.filter(x => x.data !== dia); delete t.presencas[dia]; aulasOrdenadas(t); guardar();
+    t.aulas = t.aulas.filter(x => x.data !== dia); delete t.presencas[dia]; marca('a', t.id, dia); aulasOrdenadas(t); guardar();
     location.hash = `#/turma/${t.id}`;
   }));
   if (a.faltaProf) return;
@@ -375,14 +503,14 @@ function ecraAula(ecra, tid, dia) {
       r.e = r.e === e.target.dataset.e ? undefined : e.target.dataset.e;
       delete a.auto;
       if (!r.e && !r.oc?.length && !r.nota) delete p[aid];
-      guardar(); desenharLista();
+      marca('p', t.id, dia, aid); guardar(); desenharLista();
     } else if (e.target.matches('.oc')) {
       abrirOcorrencia(t, dia, aid, desenharLista);
     }
   });
   $('#todos-p').addEventListener('click', () => {
     const p = (t.presencas[dia] ||= {});
-    for (const al of alunosAtivos(t)) { const r = (p[al.id] ||= {}); if (!r.e) r.e = 'P'; }
+    for (const al of alunosAtivos(t)) { const r = (p[al.id] ||= {}); if (!r.e) { r.e = 'P'; marca('p', t.id, dia, al.id); } }
     guardar(); desenharLista();
   });
 }
@@ -415,7 +543,7 @@ function abrirOcorrencia(t, dia, aid, depois) {
     reg.oc = [...sel]; reg.nota = $('#nota', f).value.trim() || undefined;
     if (!reg.oc.length) delete reg.oc;
     if (!reg.e && !reg.oc && !reg.nota) delete p[aid];
-    guardar(); fecharFolha(); depois();
+    marca('p', t.id, dia, aid); guardar(); fecharFolha(); depois();
   };
 }
 
@@ -497,7 +625,7 @@ function ecraFIT(ecra, tid, sem) {
     const reg = ((t.fit[sem] ||= {})[aid] ||= {});
     if (v === '' || isNaN(+v)) delete reg[k]; else reg[k] = +v;
     if (!Object.keys(reg).length) delete t.fit[sem][aid];
-    guardar(); atualizar(tr);
+    marca('f', t.id, sem, aid, k); guardar(); atualizar(tr);
   });
 }
 
@@ -509,11 +637,17 @@ function ecraDefinicoes(ecra) {
   const ult = D.config.ultimaCopia ? new Date(D.config.ultimaCopia).toLocaleString('pt-PT') : 'nunca';
   ecra.innerHTML = `
     <h2>Cópia de segurança</h2>
-    <div class="cartao"><p class="peq">Os dados estão guardados só neste dispositivo. Exporta uma cópia todas as semanas e guarda-a na tua Drive ou no computador. Para passar os dados do telemóvel para o computador (ou o contrário), exporta num e importa no outro.</p>
+    <div class="cartao"><p class="peq">Os dados estão guardados só neste dispositivo. Exporta uma cópia todas as semanas e guarda-a na tua Drive ou no computador. Para passar os dados do telemóvel para o computador (ou o contrário), exporta num e escolhe "Juntar com uma cópia" no outro.</p>
       <div class="peq">Última cópia: <b>${esc(ult)}</b></div>
       <div class="botoes"><button class="prim" id="exportar">Exportar cópia</button>
-      <label class="botao">Importar cópia<input type="file" id="importar-copia" accept=".json,application/json" hidden></label></div>
+      <label class="botao">Juntar com uma cópia<input type="file" id="juntar-copia" accept=".json,application/json" hidden></label>
+      <label class="botao">Substituir por uma cópia<input type="file" id="importar-copia" accept=".json,application/json" hidden></label></div>
+      <p class="peq"><b>Juntar</b> acrescenta o que foi registado no outro aparelho e, quando o mesmo registo foi alterado nos dois, fica a alteração mais recente. <b>Substituir</b> apaga os dados deste aparelho e põe os do ficheiro.</p>
       <p class="peq" id="msg"></p></div>
+    <h2>Cópias automáticas</h2>
+    <div class="cartao"><p class="peq">A app guarda sozinha uma cópia por dia (últimas ${COPIAS_DIARIAS} dias) e outra antes de cada importação ou restauro. Ficam neste aparelho: protegem contra enganos, mas não contra a perda do telemóvel, por isso continua a exportar a cópia semanal.</p>
+      <div class="peq" id="persistente"></div>
+      <div id="lista-copias" class="peq">A carregar…</div></div>
     <h2>Excel</h2>
     <div class="cartao"><p class="peq">Um ficheiro Excel por turma, com presenças, ocorrências, FITescola, avaliação e alunos.</p>
       <div class="botoes">${D.turmas.map(t => `<button data-exp="${t.id}">${esc(t.nome)} · ${esc({ 'Educação Física': 'EF', 'Oficina': 'Oficina', 'Cidadania e Desenvolvimento': 'Cidadania' }[t.disciplina] || t.disciplina)}</button>`).join('')}</div></div>
@@ -539,14 +673,58 @@ function ecraDefinicoes(ecra) {
     try {
       const novo = JSON.parse(await f.text());
       if (!Array.isArray(novo.turmas)) throw new Error('ficheiro sem turmas');
-      confirmar('Substituir os dados deste dispositivo pelos do ficheiro?', async () => { D = normalizar(novo); await BD.escrever(D); location.hash = '#/'; });
+      confirmar('Substituir os dados deste dispositivo pelos do ficheiro? Fica uma cópia automática do estado atual.', async () => {
+        await Copias.pontual('Antes de substituir por um ficheiro');
+        D = normalizar(novo); await BD.escrever(D); location.hash = '#/';
+      });
     } catch (err) { $('#msg').textContent = 'Não foi possível ler o ficheiro: ' + err.message; }
+    e.target.value = '';
   };
+  $('#juntar-copia').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      const novo = JSON.parse(await f.text());
+      if (!Array.isArray(novo.turmas)) throw new Error('ficheiro sem turmas');
+      await Copias.pontual('Antes de juntar com um ficheiro');
+      const c = juntarDados(D, normalizar(novo));
+      await BD.escrever(D);
+      $('#msg').textContent = `Dados juntos: ${c.novos} registos novos, ${c.atualizados} atualizados, ${c.removidos} removidos. Se algo correr mal, restaura a cópia "Antes de juntar" em baixo.`;
+      desenharCopias();
+    } catch (err) { $('#msg').textContent = 'Não foi possível juntar: ' + err.message; }
+    e.target.value = '';
+  };
+  const desenharCopias = async () => {
+    const el = $('#lista-copias'); if (!el) return;
+    try {
+      const lista = await Copias.listar();
+      el.innerHTML = lista.length ? lista.map(c => `<div class="aluno"><div class="nome"><b>${esc(new Date(c.quando).toLocaleString('pt-PT', { dateStyle: 'short', timeStyle: 'short' }))}</b>
+        <small style="color:var(--suave)">${esc(c.motivo)} · ${c.resumo?.pres ?? 0} presenças · ${c.resumo?.fit ?? 0} FIT · ${c.resumo?.aval ?? 0} avaliações</small></div>
+        <button data-desc="${esc(c.chave)}" aria-label="Descarregar">⤓</button><button data-rest="${esc(c.chave)}">Restaurar</button></div>`).join('') : 'Ainda não há cópias automáticas.';
+    } catch (e) { el.textContent = 'Não foi possível ler as cópias automáticas: ' + e.message; }
+  };
+  $('#lista-copias').onclick = async e => {
+    const b = e.target.closest('button'); if (!b) return;
+    const c = await Copias.ler(b.dataset.rest || b.dataset.desc); if (!c) return;
+    const quando = new Date(c.quando).toLocaleString('pt-PT', { dateStyle: 'short', timeStyle: 'short' });
+    if (b.dataset.desc) return entregarFicheiro(new Blob([JSON.stringify(c.dados)], { type: 'application/json' }), `caderno-ef-copia-auto-${c.quando.slice(0, 10)}.json`);
+    confirmar(`Voltar aos dados de ${quando}? O que foi registado depois perde-se, mas fica uma cópia automática do estado atual.`, async () => {
+      await Copias.pontual('Antes de restaurar');
+      D = normalizar(c.dados); await BD.escrever(D);
+      $('#msg').textContent = `Dados restaurados para ${quando}.`; desenharCopias();
+    });
+  };
+  desenharCopias();
+  (async () => {
+    const el = $('#persistente'); if (!el || !navigator.storage?.persisted) return;
+    const ok = await navigator.storage.persisted();
+    el.innerHTML = ok ? '✓ O browser não apaga estes dados sozinho.' : '⚠ O browser pode apagar estes dados se faltar espaço. Instala a app no ecrã principal para os proteger.';
+  })();
   ecra.querySelectorAll('[data-exp]').forEach(b => b.onclick = async () => { b.disabled = true; try { await exportarExcel(turma(b.dataset.exp)); } catch (e) { $('#msg').textContent = 'Erro: ' + e.message; } b.disabled = false; });
   $('#pres-auto').onchange = e => { D.config.presencaAuto = e.target.checked; if (e.target.checked) preencherAulasPassadas(); guardar(); };
   $('#afericao').onchange = e => { if (e.target.value) { D.config.afericao = e.target.value; guardar(); } };
   $('#instalar').onclick = async () => { if (pedidoInstalacao) { pedidoInstalacao.prompt(); pedidoInstalacao = null; } };
   $('#apagar').onclick = () => confirmar('Apagar todos os dados deste dispositivo? Exporta primeiro uma cópia.', async () => {
+    await Copias.pontual('Antes de apagar todos os dados');
     await BD.escrever(null); D = null; location.hash = '#/'; encaminhar();
   });
 }
@@ -611,7 +789,7 @@ function ecraAvaliacao(ecra, tid, sem) {
     const tr = e.target.closest('tr'), aid = tr.dataset.aid;
     const v = e.target.value.replace(',', '.').trim();
     if (v === '' || isNaN(+v)) delete av[k][aid]; else av[k][aid] = Math.max(0, Math.min(k === 'conh' ? 100 : 5, +v));
-    guardar(); atualizar(tr);
+    marca('v', t.id, sem, k, aid); guardar(); atualizar(tr);
   };
   ecra.querySelector('tbody').addEventListener('input', mudar);
   ecra.querySelector('tbody').addEventListener('change', mudar);
@@ -644,7 +822,7 @@ function ecraModalidade(ecra, tid, sem, mod) {
     const v = (porAluno[aid] ||= []);
     v[ci] = v[ci] === n ? null : n;
     if (!v.some(x => x)) delete porAluno[aid];
-    guardar(); desenhar();
+    marca('m', t.id, sem, mod, aid, ci); guardar(); desenhar();
   };
 }
 
@@ -800,8 +978,14 @@ function preencherAulasPassadas() {
 /* ---------- arranque ---------- */
 (async () => {
   try { const v = await BD.ler(); D = v ? normalizar(v) : null; } catch (e) { console.error(e); }
+  protegerArmazenamento();
+  try { await Copias.diaria(); } catch (e) { console.error(e); }
   if (preencherAulasPassadas()) guardar();
   encaminhar();
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && preencherAulasPassadas()) { guardar(); encaminhar(); } });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    Copias.diaria().catch(console.error);
+    if (preencherAulasPassadas()) { guardar(); encaminhar(); }
+  });
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(console.error);
 })();
