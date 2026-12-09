@@ -134,3 +134,4 @@ td.nomecel { min-width: 120px; }
 .slot { display: grid; grid-template-columns: 1fr 1fr 44px; gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--linha); }
 .slot [data-c="dia"] { grid-column: 1; } .slot [data-c="sala"] { grid-column: 2; } .slot .icone-x { grid-column: 3; grid-row: 1; }
 .slot [data-c="inicio"] { grid-column: 1; grid-row: 2; } .slot [data-c="fim"] { grid-column: 2; grid-row: 2; }
+#nova-versao { position: fixed; left: 12px; right: 12px; bottom: calc(72px + env(safe-area-inset-bottom)); z-index: 30; padding: 14px; font-size: 1rem; border-radius: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.25); }
