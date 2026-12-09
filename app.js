@@ -2,7 +2,7 @@
 /* Caderno EF: app de registo do professor de Educação Física.
    Os dados ficam só neste dispositivo (IndexedDB). Cópias de segurança em ficheiro JSON. */
 
-const VERSAO_APP = '0.9.0';
+const VERSAO_APP = '0.9.1';
 const DIAS_AUTO = 14; // aulas com mais de 2 semanas ficam registadas automaticamente
 const DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -1122,6 +1122,26 @@ function preencherAulasPassadas() {
   return n;
 }
 
+/* ---------- atualizações da app ----------
+   Procura uma versão nova sempre que a app abre ou volta ao ecrã. Quando a encontra, mostra um aviso para recarregar. */
+async function ligarAtualizacoes() {
+  const tinhaControlador = !!navigator.serviceWorker.controller;
+  let reg;
+  try { reg = await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }); } catch (e) { console.error(e); return; }
+  const procurar = () => reg.update().catch(() => {});
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) procurar(); });
+  setInterval(procurar, 30 * 60 * 1000);
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (tinhaControlador) avisoNovaVersao(); });
+}
+function avisoNovaVersao() {
+  if ($('#nova-versao')) return;
+  const b = document.createElement('button');
+  b.id = 'nova-versao'; b.className = 'prim';
+  b.textContent = 'Há uma versão nova da app. Toca para atualizar.';
+  b.onclick = async () => { b.disabled = true; try { await BD.escrever(D); } catch (e) { console.error(e); } location.reload(); };
+  document.body.appendChild(b);
+}
+
 /* ---------- arranque ---------- */
 (async () => {
   try { const v = await BD.ler(); D = v ? normalizar(v) : null; } catch (e) { console.error(e); }
@@ -1134,5 +1154,5 @@ function preencherAulasPassadas() {
     Copias.diaria().catch(console.error);
     if (preencherAulasPassadas()) { guardar(); encaminhar(); }
   });
-  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(console.error);
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') ligarAtualizacoes();
 })();
