@@ -2,7 +2,7 @@
 /* Caderno EF: app de registo do professor de Educação Física.
    Os dados ficam só neste dispositivo (IndexedDB). Cópias de segurança em ficheiro JSON. */
 
-const VERSAO_APP = '0.16.0';
+const VERSAO_APP = '0.17.0';
 const DIAS_AUTO = 14; // aulas com mais de 2 semanas ficam registadas automaticamente
 const DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -141,7 +141,60 @@ function aluno(aid) { for (const t of D.turmas) { const a = t.alunos.find(x => x
 function aulasOrdenadas(t) { t.aulas.sort((a, b) => a.data.localeCompare(b.data)); let i = 0; t.aulas.forEach(a => { a.n = a.faltaProf ? null : ++i; }); return t.aulas; }
 const numAula = a => a.faltaProf ? 'FP' : a.n;
 function slotDe(t, isoStr) { const wd = data(isoStr).getDay(); return t.horario.find(h => h.dia === wd) || null; }
-function semestreDe(isoStr) { return isoStr < '2027-02-01' ? 1 : 2; }
+/* ---------- anos letivos ----------
+   Cada turma pertence a um ano letivo (t.ano, ex. '2026/27'). D.anos guarda o calendário de cada ano:
+   início, início do 2.º semestre, fim das aulas (e do 9.º ano), aferição da idade FIT e dias sem aulas.
+   Turmas arquivadas (t.arquivada) não aparecem em Hoje nem na lista, mas nada se apaga. */
+function idAno(s) { const m = String(s || '').match(/(\d{4})\s*[\/-]\s*(\d{2,4})/); return m ? `${m[1]}/${m[2].slice(-2)}` : null; }
+const nomeAnoSeguinte = id => { const y = +id.slice(0, 4) + 1; return `${y}/${String(y + 1).slice(-2)}`; };
+function anoDaData(isoStr, X = D) {
+  const [y, m] = isoStr.split('-').map(Number); const a = m >= 9 ? y : y - 1;
+  return X.anos[`${a}/${String(a + 1).slice(-2)}`] || null;
+}
+const anoDe = t => (t && D.anos[t.ano]) || D.anos[D.config.anoAtivo];
+function semestreDe(isoStr, t) {
+  const a = (t && D.anos[t.ano]) || anoDaData(isoStr) || D.anos[D.config.anoAtivo];
+  return a && a.inicioSem2 && isoStr >= a.inicioSem2 ? 2 : 1;
+}
+const semAulasEm = (isoStr, a) => (a?.semAulas || []).some(([i, f]) => isoStr >= i && isoStr <= f);
+const afericaoDe = t => anoDe(t)?.afericao || D.config.afericao;
+const turmasEmUso = () => D.turmas.filter(t => !t.arquivada);
+const turmasDoAno = (ano, arquivadas = false) => D.turmas.filter(t => t.ano === ano && !!t.arquivada === arquivadas);
+const listaAnos = () => Object.keys(D.anos).sort();
+const fimDaTurma = t => { const a = anoDe(t); return (/^\s*9/.test(t.nome) && a?.fim9) || a?.fim; };
+const SIGLA = { 'Educação Física': 'EF', 'Oficina': 'Oficina', 'Cidadania e Desenvolvimento': 'Cidadania' };
+const sigla = t => SIGLA[t.disciplina] || t.disciplina;
+// Domingo de Páscoa (algoritmo de Meeus/Jones/Butcher)
+function pascoa(y) {
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const mes = Math.floor((h + l - 7 * m + 114) / 31), dia = ((h + l - 7 * m + 114) % 31) + 1;
+  return iso(new Date(y, mes - 1, dia));
+}
+const diaSemanaAte = (isoStr, wd, passo) => { let d = isoStr; while (data(d).getDay() !== wd) d = somaDias(d, passo); return d; };
+/* Proposta de calendário para um ano novo: feriados nacionais certos e interrupções e datas estimadas,
+   marcadas "(previsto)" para confirmar no despacho do calendário escolar e no calendário do agrupamento. */
+function anoSugerido(id) {
+  const y = +id.slice(0, 4), y2 = y + 1, P = pascoa(y2);
+  let inicio = `${y}-09-11`; while ([0, 6].includes(data(inicio).getDay())) inicio = somaDias(inicio, 1);
+  const um = (d, m) => [d, d, m];
+  const natal = diaSemanaAte(`${y}-12-21`, 1, data(`${y}-12-21`).getDay() <= 3 ? -1 : 1);
+  return {
+    id, inicio, inicioSem2: diaSemanaAte(`${y2}-02-01`, 1, 1),
+    fim9: diaSemanaAte(`${y2}-06-01`, 5, 1), fim: somaDias(diaSemanaAte(`${y2}-06-01`, 5, 1), 7), afericao: `${y}-10-01`,
+    semAulas: [
+      um(`${y}-10-05`, 'Implantação da República'), um(`${y}-11-01`, 'Todos os Santos'), um(`${y}-12-01`, 'Restauração da Independência'),
+      um(`${y}-12-08`, 'Imaculada Conceição'), [natal, `${y2}-01-01`, 'Interrupção do Natal (previsto)'],
+      [somaDias(P, -48), somaDias(P, -46), 'Interrupção do Carnaval (previsto)'], [somaDias(P, -6), somaDias(P, 5), 'Interrupção da Páscoa (previsto)'],
+      um(`${y2}-04-25`, 'Dia da Liberdade'), um(`${y2}-05-01`, 'Dia do Trabalhador'), um(somaDias(P, 60), 'Corpo de Deus'), um(`${y2}-06-10`, 'Dia de Portugal'),
+    ].sort((a, b) => a[0].localeCompare(b[0])),
+    previsto: true,
+  };
+}
+function anoPadrao(id, afericao) {
+  if (id === ANO_INICIAL.id) return { ...ANO_INICIAL, afericao: afericao || ANO_INICIAL.afericao, semAulas: SEM_AULAS.map(x => [...x]) };
+  return anoSugerido(id);
+}
 function alunosAtivos(t) { return t.alunos.filter(a => a.ativo !== false).sort((a, b) => a.n - b.n); }
 
 /* ---------- FITescola ---------- */
@@ -170,7 +223,7 @@ function zona(k, v, sexo, id) {
 const NOME_ZONA = { fora: 'Fora da ZS', zs: 'Zona saudável', pa: 'Perfil atlético' };
 function resumoFIT(t, a, sem) {
   const reg = t.fit[sem]?.[a.id];
-  const id = idade(a.nascimento, D.config.afericao);
+  const id = idade(a.nascimento, afericaoDe(t));
   let feitos = 0, naZS = 0;
   for (const te of TESTES) {
     const z = zona(te.k, valorTeste(reg, te.k), a.sexo, id);
@@ -218,11 +271,12 @@ function encaminhar() {
   if (r === 'aula') { marcarMenu('hoje'); return ecraAula(ecra, a1, a2); }
   if (r === 'aluno') { marcarMenu('turmas'); return ecraAluno(ecra, a1); }
   if (r === 'fit') { marcarMenu('turmas'); return ecraFIT(ecra, a1, a2 || '1'); }
-  if (r === 'aval') { marcarMenu('turmas'); return ecraAvaliacao(ecra, a1, a2 || String(semestreDe(hojeISO()))); }
+  if (r === 'aval') { marcarMenu('turmas'); return ecraAvaliacao(ecra, a1, a2 || String(semestreDe(hojeISO(), turma(a1)))); }
   if (r === 'mod') { marcarMenu('turmas'); return ecraModalidade(ecra, a1, a2, partes[3]); }
   if (r === 'testes') { marcarMenu('testes'); return ecraTestes(ecra); }
   if (r === 'videos') { marcarMenu('videos'); return ecraVideos(ecra, a1); }
   if (r === 'definicoes') { marcarMenu('definicoes'); return ecraDefinicoes(ecra); }
+  if (r === 'anos') { marcarMenu('definicoes'); return ecraAnos(ecra); }
   marcarMenu('hoje');
   ecraHoje(ecra, r === 'dia' ? a1 : hojeISO());
 }
@@ -328,7 +382,14 @@ function ligarImportacao() {
 function normalizar(x) {
   x.config = Object.assign({ afericao: '2026-10-01', ultimaCopia: null, presencaAuto: true, registoExcecao: true, deslizar: true }, x.config || {});
   x.meusVideos ||= []; x.meusDocs ||= [];
+  // anos letivos: os dados antigos (sem ano) passam a ser do ano do ficheiro (2026/27); nada é apagado
+  x.anos ||= {};
+  const ano0 = idAno(x.anoLetivo) || ANO_INICIAL.id;
+  for (const id of [ano0, ...x.turmas.map(t => t.ano).filter(Boolean), x.config.anoAtivo].filter(Boolean))
+    if (!x.anos[id]) x.anos[id] = anoPadrao(id, x.config.afericao);
+  if (!x.anos[x.config.anoAtivo]) x.config.anoAtivo = ano0;
   for (const t of x.turmas) {
+    t.ano ||= ano0; t.arquivada = !!t.arquivada;
     t.aval ||= {}; t.aval['1'] ||= {}; t.aval['2'] ||= {};
     for (const k of ['1', '2']) { const v = t.aval[k]; v.mod ||= {}; v.emp ||= {}; v.conh ||= {}; v.final ||= {}; }
     t.presencas ||= {}; t.fit ||= { 1: {}, 2: {} }; t.fit['1'] ||= {}; t.fit['2'] ||= {};
@@ -345,6 +406,7 @@ function planoDados(X) {
   const m = new Map();
   const pôr = (partes, v) => m.set(partes.join('|'), { partes, v });
   for (const t of X.turmas) {
+    pôr(['t', t.id], { nome: t.nome, disciplina: t.disciplina, ano: t.ano, arquivada: !!t.arquivada });
     for (const a of t.alunos) pôr(['al', t.id, a.id], a);
     pôr(['h', t.id], t.horario || []);
     for (const a of t.aulas) { const { n, ...resto } = a; pôr(['a', t.id, a.data], resto); }
@@ -386,7 +448,8 @@ function juntarDados(L, R) {
   }
   for (const { partes: [tipo, tid, ...p], v } of final.values()) {
     const t = porTurma.get(tid); if (!t) continue;
-    if (tipo === 'a') t.aulas.push(structuredClone(v));
+    if (tipo === 't') Object.assign(t, structuredClone(v));
+    else if (tipo === 'a') t.aulas.push(structuredClone(v));
     else if (tipo === 'al') t.alunos.push(structuredClone(v));
     else if (tipo === 'h') t.horario = structuredClone(v);
     else if (tipo === 'p') (t.presencas[p[0]] ||= {})[p[1]] = structuredClone(v);
@@ -399,6 +462,8 @@ function juntarDados(L, R) {
     for (const dia of Object.keys(t.presencas)) if (!validas.has(dia)) delete t.presencas[dia];
     aulasOrdenadas(t);
   }
+  // anos letivos: fica o calendário alterado mais recentemente
+  for (const [id, a] of Object.entries(R.anos || {})) if (!L.anos[id] || (a.alterado || 0) > (L.anos[id].alterado || 0)) L.anos[id] = structuredClone(a);
   // links de vídeos: junta os que só existem na cópia (menos os apagados neste aparelho)
   L.meusVideos ||= []; L.videosApagados ||= [];
   for (const id of R.videosApagados || []) if (!L.videosApagados.includes(id)) L.videosApagados.push(id);
@@ -416,7 +481,7 @@ function juntarDados(L, R) {
 /* ---------- ecrã: hoje ---------- */
 function aulasDoDia(dia) {
   const lista = [];
-  for (const t of D.turmas) {
+  for (const t of turmasEmUso()) {
     const a = t.aulas.find(x => x.data === dia);
     if (a) lista.push({ t, a, slot: slotDe(t, dia) });
   }
@@ -454,20 +519,252 @@ function ecraHoje(ecra, dia) {
 }
 
 /* ---------- ecrã: turmas ---------- */
+function cartaoTurma(t) {
+  const al = alunosAtivos(t);
+  let P = 0, T = 0;
+  for (const a of al) { const s = estatAluno(t, a.id); P += s.P + s.D; T += s.total; }
+  const dadas = t.aulas.filter(a => a.data <= hojeISO() && !a.faltaProf).length;
+  return `<a class="cartao" href="#/turma/${t.id}"><div class="linha"><div class="cresce">
+    <div class="forte">${esc(t.nome)}${t.arquivada ? ' <span class="etiqueta">arquivada</span>' : ''}</div><div class="peq">${esc(t.disciplina)} · ${al.length} alunos · ${dadas}/${t.aulas.length} aulas</div></div>
+    <div style="text-align:right"><div class="num-grande">${pct(T ? P / T : null)}</div><div class="peq">presença</div></div></div>
+    <div class="barra"><i style="width:${t.aulas.length ? Math.round(dadas / t.aulas.length * 100) : 0}%"></i></div></a>`;
+}
+function seletorAno(id) {
+  return `<div class="linha" style="margin-bottom:8px"><label for="${id}" style="margin:0">Ano letivo</label>
+    <select id="${id}" class="cresce">${listaAnos().map(a => `<option ${a === D.config.anoAtivo ? 'selected' : ''}>${a}</option>`).join('')}</select>
+    <a class="botao" href="#/anos">Gerir anos</a></div>`;
+}
+function ligarSeletorAno(id, depois) {
+  $('#' + id).onchange = e => { D.config.anoAtivo = e.target.value; guardar(); depois(); };
+}
 function ecraTurmas(ecra) {
   definirTopo('Turmas', false);
-  let h = '<div class="grelha-turmas">';
-  for (const t of D.turmas) {
-    const al = alunosAtivos(t);
-    let P = 0, T = 0;
-    for (const a of al) { const s = estatAluno(t, a.id); P += s.P + s.D; T += s.total; }
-    const dadas = t.aulas.filter(a => a.data <= hojeISO() && !a.faltaProf).length;
-    h += `<a class="cartao" href="#/turma/${t.id}"><div class="linha"><div class="cresce">
-      <div class="forte">${esc(t.nome)}</div><div class="peq">${esc(t.disciplina)} · ${al.length} alunos · ${dadas}/${t.aulas.length} aulas</div></div>
-      <div style="text-align:right"><div class="num-grande">${pct(T ? P / T : null)}</div><div class="peq">presença</div></div></div>
-      <div class="barra"><i style="width:${t.aulas.length ? Math.round(dadas / t.aulas.length * 100) : 0}%"></i></div></a>`;
+  const ano = D.config.anoAtivo;
+  const ativas = turmasDoAno(ano), arq = turmasDoAno(ano, true);
+  let h = seletorAno('ano-turmas') + '<div class="grelha-turmas">' + ativas.map(cartaoTurma).join('') + '</div>';
+  if (!ativas.length) h += `<div class="vazio">Ainda não há turmas em ${esc(ano)}.</div>`;
+  h += `<div class="botoes"><button class="prim" id="nova-turma">Nova turma</button></div>`;
+  if (arq.length) h += `<details class="arquivadas"><summary>Turmas arquivadas de ${esc(ano)} (${arq.length})</summary>
+    <p class="peq">Os registos ficam guardados. Abre uma turma para a consultar, exportar ou repor.</p>
+    <div class="grelha-turmas">${arq.map(cartaoTurma).join('')}</div></details>`;
+  ecra.innerHTML = h;
+  ligarSeletorAno('ano-turmas', () => ecraTurmas(ecra));
+  $('#nova-turma').onclick = () => novaTurma(ano);
+}
+
+/* ---------- nova turma ---------- */
+const DISCIPLINAS = ['Educação Física', 'Oficina', 'Cidadania e Desenvolvimento'];
+function gerarAulas(t, desde, ate) {
+  const ano = anoDe(t), dias = new Set((t.horario || []).map(h => h.dia)), existentes = new Set(t.aulas.map(a => a.data)), novas = [];
+  for (let d = desde; d && ate && d <= ate; d = somaDias(d, 1))
+    if (dias.has(data(d).getDay()) && !existentes.has(d) && !semAulasEm(d, ano)) novas.push(d);
+  return novas;
+}
+// Lista colada (do Excel ou do Inovar): n.º; nome; sexo; data de nascimento; n.º de processo. Separadores: tab, ; ou |.
+function lerListaAlunos(txt) {
+  const out = [], erros = [];
+  txt.split(/\r?\n/).map(l => l.trim()).filter(Boolean).forEach((l, i) => {
+    const c = l.split(/\t|;|\|/).map(x => x.trim());
+    let n = parseInt(c[0], 10), resto = c.slice(1);
+    if (!(n > 0)) { n = out.length + 1; resto = c; } // sem número: numera pela ordem
+    const nome = (resto[0] || '').replace(/\s+/g, ' ');
+    if (!nome || /^nome$/i.test(nome)) { if (i) erros.push(i + 1); return; }
+    const sexo = resto.slice(1).find(x => /^(m|f|masc|fem)/i.test(x) && x.length <= 9);
+    const nasc = resto.slice(1).map(x => x.match(/^(\d{4})-(\d{2})-(\d{2})$/) ? x : (x.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/) ? x.replace(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/, (_, d, m, a) => `${a}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`) : null)).find(Boolean);
+    const proc = resto.slice(1).find(x => /^\d{3,}$/.test(x));
+    out.push({ n, nome, sexo: sexo && /^f/i.test(sexo) ? 'F' : 'M', nascimento: nasc || null, processo: proc || null });
+  });
+  return { alunos: out, erros };
+}
+function novaTurma(anoInicial) {
+  const ano = D.anos[anoInicial] || anoDe(null);
+  const hoje = hojeISO();
+  const origens = D.turmas.slice().sort((a, b) => b.ano.localeCompare(a.ano) || a.nome.localeCompare(b.nome));
+  const f = abrirFolha(`<div class="forte">Nova turma</div>
+    <div class="linha"><div class="cresce"><label for="nt-ano">Ano letivo</label><select id="nt-ano">${listaAnos().map(a => `<option ${a === ano.id ? 'selected' : ''}>${a}</option>`).join('')}</select></div>
+      <div class="cresce"><label for="nt-nome">Turma</label><input id="nt-nome" placeholder="ex.: 8.º E" autocomplete="off"></div></div>
+    <label for="nt-disc">Disciplina</label><select id="nt-disc">${DISCIPLINAS.map(d => `<option>${d}</option>`).join('')}<option value="">Outra…</option></select>
+    <input id="nt-outra" placeholder="Nome da disciplina" hidden>
+    <label>Horário semanal</label><div id="nt-slots">${linhaSlot({ dia: 1 })}</div>
+    <template id="nt-slot-novo">${linhaSlot({ dia: 1 })}</template><div class="botoes"><button id="nt-add-slot">Acrescentar tempo</button></div>
+    <div class="linha"><div class="cresce"><label for="nt-de">Aulas a partir de</label><input type="date" id="nt-de"></div>
+      <div class="cresce"><label for="nt-ate">até</label><input type="date" id="nt-ate"></div></div>
+    <p class="peq">As aulas são criadas nos dias do horário, sem os dias sem aulas do calendário do ano letivo.</p>
+    <label for="nt-alunos">Alunos</label><select id="nt-alunos"><option value="">Sem alunos por agora</option><option value="colar">Colar uma lista</option>
+      <optgroup label="Copiar os alunos de">${origens.map(t => `<option value="${t.id}">${esc(t.ano)} · ${esc(t.nome)} · ${esc(sigla(t))}${t.arquivada ? ' (arquivada)' : ''}</option>`).join('')}</optgroup></select>
+    <textarea id="nt-lista" rows="6" hidden placeholder="Um aluno por linha: n.º; nome; sexo; data de nascimento; n.º de processo&#10;1; Ana Maria Silva; F; 12/03/2013; 15330&#10;(pode colar diretamente as colunas do Excel)"></textarea>
+    <p class="peq" id="nt-prev"></p>
+    <p class="peq" id="nt-msg"></p>
+    <div class="botoes"><button id="cancelar">Cancelar</button><button class="prim" id="ok">Criar turma</button></div>`);
+  const datas = () => {
+    const a = D.anos[$('#nt-ano', f).value];
+    $('#nt-de', f).value = hoje > a.inicio && hoje <= a.fim ? hoje : a.inicio;
+    $('#nt-ate', f).value = (/^\s*9/.test($('#nt-nome', f).value) && a.fim9) || a.fim;
+  };
+  datas();
+  $('#nt-ano', f).onchange = datas; $('#nt-nome', f).onchange = datas;
+  $('#nt-disc', f).onchange = e => { $('#nt-outra', f).hidden = !!e.target.value; };
+  $('#nt-add-slot', f).onclick = () => $('#nt-slots', f).insertAdjacentHTML('beforeend', $('#nt-slot-novo', f).innerHTML);
+  $('#nt-slots', f).onclick = e => { if (e.target.matches('.icone-x')) e.target.closest('.slot').remove(); };
+  const previa = () => {
+    const v = $('#nt-alunos', f).value; $('#nt-lista', f).hidden = v !== 'colar';
+    if (v === 'colar') { const r = lerListaAlunos($('#nt-lista', f).value); $('#nt-prev', f).textContent = `${r.alunos.length} alunos reconhecidos${r.erros.length ? `; linhas ignoradas: ${r.erros.join(', ')}` : ''}.`; }
+    else if (v) { const t = turma(v); $('#nt-prev', f).textContent = `Copia ${alunosAtivos(t).length} alunos (número, nome, sexo, nascimento, NEE e contactos). Os registos da turma antiga não são copiados.`; }
+    else $('#nt-prev', f).textContent = 'Podes acrescentar alunos depois, em Alunos.';
+  };
+  previa(); $('#nt-alunos', f).onchange = previa; $('#nt-lista', f).oninput = previa;
+  $('#cancelar', f).onclick = fecharFolha;
+  $('#ok', f).onclick = () => {
+    const msg = x => { $('#nt-msg', f).textContent = x; };
+    const anoId = $('#nt-ano', f).value, nome = $('#nt-nome', f).value.trim().replace(/\s+/g, ' ');
+    const disciplina = $('#nt-disc', f).value || $('#nt-outra', f).value.trim();
+    const horario = lerSlots($('#nt-slots', f));
+    if (!nome) return msg('Falta o nome da turma.');
+    if (!disciplina) return msg('Falta a disciplina.');
+    if (horario.some(h => !h.inicio || !h.fim)) return msg('Preenche a hora de início e de fim de cada tempo (ou retira-o).');
+    if (turmasDoAno(anoId).some(t => t.nome === nome && t.disciplina === disciplina)) return msg(`Já existe ${nome} · ${disciplina} em ${anoId}.`);
+    const de = $('#nt-de', f).value, ate = $('#nt-ate', f).value;
+    if (horario.length && (!de || !ate || ate < de)) return msg('Escolhe as datas da primeira e da última aula.');
+    const id = novoId('t');
+    let base = [];
+    const origem = $('#nt-alunos', f).value;
+    if (origem === 'colar') base = lerListaAlunos($('#nt-lista', f).value).alunos;
+    else if (origem) base = alunosAtivos(turma(origem)).map(({ id, ativo, ...resto }) => structuredClone(resto));
+    if (new Set(base.map(a => a.n)).size !== base.length) return msg('Há números de aluno repetidos na lista.');
+    const sufixo = Date.now().toString(36);
+    const t = { id, nome, disciplina, ano: anoId, arquivada: false, horario, aulas: [], presencas: {}, fit: { 1: {}, 2: {} }, aval: {},
+      alunos: base.map(a => ({ nee: false, ee: null, contacto: null, email: null, processo: null, ...a, id: `${id}-${a.n}-${sufixo}`, ativo: true })) };
+    t.aulas = horario.length ? gerarAulas(t, de, ate).map(d => ({ data: d, sem: semestreDe(d, t) })) : [];
+    normalizar({ config: D.config, anos: D.anos, turmas: [t] });
+    D.turmas.push(t);
+    marca('t', id); marca('h', id);
+    for (const a of t.alunos) marca('al', id, a.id);
+    for (const a of t.aulas) marca('a', id, a.data);
+    if (D.config.anoAtivo !== anoId) D.config.anoAtivo = anoId;
+    guardar(); fecharFolha();
+    location.hash = `#/turma/${id}/alunos`;
+  };
+}
+
+/* ---------- gerir turma: nome, disciplina, arquivar e repor ---------- */
+function gerirTurma(t) {
+  const f = abrirFolha(`<div class="forte">Turma ${esc(t.nome)} · ${esc(t.disciplina)} · ${esc(t.ano)}</div>
+    <label for="gt-nome">Turma</label><input id="gt-nome" value="${esc(t.nome)}" autocomplete="off">
+    <label for="gt-disc">Disciplina</label><input id="gt-disc" value="${esc(t.disciplina)}" list="gt-discs"><datalist id="gt-discs">${DISCIPLINAS.map(d => `<option>${d}</option>`).join('')}</datalist>
+    <p class="peq" id="gt-msg"></p>
+    <div class="botoes"><button id="cancelar">Cancelar</button><button class="prim" id="ok">Guardar</button></div>
+    <hr>
+    ${t.arquivada
+      ? `<p class="peq">Esta turma está arquivada. Repor volta a mostrá-la em Hoje e na lista de turmas de ${esc(t.ano)}.</p><div class="botoes"><button class="prim" id="gt-arq">Repor turma</button></div>`
+      : `<p class="peq">Arquivar tira a turma de Hoje e da lista de turmas. Não se apaga nada: presenças, FITescola e avaliação ficam guardados e entram nas cópias. Podes consultar, exportar para Excel e repor quando quiseres.</p><div class="botoes"><button id="gt-arq">Arquivar turma</button></div>`}`);
+  $('#cancelar', f).onclick = fecharFolha;
+  $('#ok', f).onclick = () => {
+    const nome = $('#gt-nome', f).value.trim().replace(/\s+/g, ' '), disc = $('#gt-disc', f).value.trim();
+    if (!nome || !disc) { $('#gt-msg', f).textContent = 'Preenche a turma e a disciplina.'; return; }
+    t.nome = nome; t.disciplina = disc; marca('t', t.id); guardar(); fecharFolha(); encaminhar();
+  };
+  $('#gt-arq', f).onclick = () => {
+    t.arquivada = !t.arquivada; t.arquivadaEm = t.arquivada ? hojeISO() : undefined;
+    marca('t', t.id); guardar(); fecharFolha(); encaminhar();
+  };
+}
+
+/* ---------- anos letivos ---------- */
+const dataPTc = isoStr => isoStr ? isoStr.split('-').reverse().join('/') : '';
+const textoSemAulas = lista => (lista || []).map(([i, f, m]) => `${dataPTc(i)}${f && f !== i ? ' a ' + dataPTc(f) : ''}${m ? ' · ' + m : ''}`).join('\n');
+function lerSemAulas(txt) {
+  const out = [], erros = [];
+  const RE = /(\d{4})-(\d{1,2})-(\d{1,2})|(\d{1,2})[\/.](\d{1,2})[\/.](\d{4})/g;
+  txt.split(/\r?\n/).map(l => l.trim()).filter(Boolean).forEach((l, i) => {
+    const ds = [...l.matchAll(RE)].map(m => m[1] ? `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}` : `${m[6]}-${m[5].padStart(2, '0')}-${m[4].padStart(2, '0')}`);
+    if (!ds.length || ds.some(d => isNaN(data(d)))) { erros.push(i + 1); return; }
+    const motivo = l.replace(RE, '').replace(/^[\s\-–·a]*(?=\S)/, '').replace(/^a\s+/, '').replace(/^[\s\-–·:]+/, '').trim();
+    const [a, b] = [ds[0], ds[1] || ds[0]].sort();
+    out.push([a, b, motivo]);
+  });
+  return { lista: out.sort((x, y) => x[0].localeCompare(y[0])), erros };
+}
+function ecraAnos(ecra) {
+  definirTopo('Anos letivos', true);
+  let h = `<p class="peq">Cada turma pertence a um ano letivo. O calendário de cada ano (início, semestres, fim e dias sem aulas) serve para criar as aulas das turmas novas e das mudanças de horário. O ano escolhido é o que aparece em Turmas; o ecrã Hoje mostra sempre as aulas do dia.</p>`;
+  for (const id of listaAnos().reverse()) {
+    const a = D.anos[id], at = turmasDoAno(id), ar = turmasDoAno(id, true);
+    h += `<div class="cartao"><div class="linha"><div class="cresce"><div class="forte">${esc(id)}${id === D.config.anoAtivo ? ' <span class="etiqueta bom">escolhido</span>' : ''}${a.previsto ? ' <span class="etiqueta aviso">calendário por confirmar</span>' : ''}</div>
+      <div class="peq">${dataPTc(a.inicio)} a ${dataPTc(a.fim)}${a.fim9 ? ` (9.º ano: ${dataPTc(a.fim9)})` : ''} · 2.º semestre a ${dataPTc(a.inicioSem2)} · ${(a.semAulas || []).length} períodos sem aulas</div>
+      <div class="peq">${at.length === 1 ? '1 turma em uso' : `${at.length} turmas em uso`}${ar.length ? `, ${ar.length === 1 ? '1 arquivada' : ar.length + ' arquivadas'}` : ''}</div></div></div>
+      <div class="botoes">${id !== D.config.anoAtivo ? `<button data-usar="${id}">Escolher</button>` : ''}<button data-editar="${id}">Calendário</button>
+      ${at.length ? `<button data-arquivar="${id}">${at.length === 1 ? 'Arquivar a turma' : `Arquivar as ${at.length} turmas`}</button>` : ''}${ar.length ? `<button data-repor="${id}">${ar.length === 1 ? 'Repor a arquivada' : `Repor as ${ar.length} arquivadas`}</button>` : ''}</div></div>`;
   }
-  ecra.innerHTML = h + '</div>';
+  h += `<div class="botoes"><button class="prim" id="novo-ano">Novo ano letivo (${esc(nomeAnoSeguinte(listaAnos().slice(-1)[0]))})</button></div><p class="peq" id="anos-msg"></p>`;
+  ecra.innerHTML = `<div id="anos">${h}</div>`;
+  $('#novo-ano').onclick = () => editarAno(anoSugerido(nomeAnoSeguinte(listaAnos().slice(-1)[0])), true);
+  $('#anos').onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.usar) { D.config.anoAtivo = b.dataset.usar; guardar(); ecraAnos(ecra); }
+    if (b.dataset.editar) editarAno(D.anos[b.dataset.editar], false);
+    const arq = b.dataset.arquivar, rep = b.dataset.repor;
+    if (arq || rep) {
+      const lista = turmasDoAno(arq || rep, !arq);
+      confirmar(arq ? `Arquivar ${lista.length === 1 ? 'a turma' : `as ${lista.length} turmas`} de ${arq}? Não se apaga nada: ficam em Turmas › Arquivadas, para consultar, exportar ou repor.` : `Repor ${lista.length === 1 ? 'a turma arquivada' : `as ${lista.length} turmas arquivadas`} de ${rep}?`, () => {
+        for (const t of lista) { t.arquivada = !!arq; t.arquivadaEm = arq ? hojeISO() : undefined; marca('t', t.id); }
+        guardar(); ecraAnos(ecra);
+      });
+    }
+  };
+}
+function editarAno(a, novo) {
+  const f = abrirFolha(`<div class="forte">${novo ? 'Novo ano letivo' : 'Calendário de ' + esc(a.id)}</div>
+    ${novo ? `<label for="an-id">Ano letivo</label><input id="an-id" value="${esc(a.id)}" placeholder="2027/28">
+      <p class="peq">As datas e as interrupções vêm preenchidas com uma estimativa (feriados nacionais certos; interrupções marcadas "previsto"). Confirma-as no despacho do calendário escolar e no calendário do agrupamento.</p>` : ''}
+    <div class="linha"><div class="cresce"><label for="an-ini">Início das aulas</label><input type="date" id="an-ini" value="${esc(a.inicio || '')}"></div>
+      <div class="cresce"><label for="an-s2">Início do 2.º semestre</label><input type="date" id="an-s2" value="${esc(a.inicioSem2 || '')}"></div></div>
+    <div class="linha"><div class="cresce"><label for="an-fim">Fim das aulas</label><input type="date" id="an-fim" value="${esc(a.fim || '')}"></div>
+      <div class="cresce"><label for="an-fim9">Fim do 9.º ano</label><input type="date" id="an-fim9" value="${esc(a.fim9 || '')}"></div></div>
+    <label for="an-afe">Data de aferição da idade (FITescola)</label><input type="date" id="an-afe" value="${esc(a.afericao || '')}">
+    <label for="an-sem">Dias sem aulas (um por linha: data ou "data a data", e o motivo)</label>
+    <textarea id="an-sem" rows="10">${esc(textoSemAulas(a.semAulas))}</textarea>
+    <label style="display:flex;gap:10px;align-items:center;color:var(--texto)"><input type="checkbox" id="an-conf" style="width:auto" ${a.previsto ? '' : 'checked'}> Calendário confirmado</label>
+    ${novo ? '' : '<p class="peq">Ao guardar, as aulas futuras das turmas deste ano acompanham as mudanças nos dias sem aulas: saem as que calham em dias novos sem aulas (se não tiverem registos) e entram as dos dias que deixaram de o ser.</p>'}
+    <p class="peq" id="an-msg"></p>
+    <div class="botoes"><button id="cancelar">Cancelar</button><button class="prim" id="ok">Guardar</button></div>`);
+  $('#cancelar', f).onclick = fecharFolha;
+  $('#ok', f).onclick = () => {
+    const msg = x => { $('#an-msg', f).textContent = x; };
+    const id = novo ? idAno($('#an-id', f).value) : a.id;
+    if (!id) return msg('Escreve o ano letivo como 2027/28.');
+    if (novo && D.anos[id]) return msg(`O ano ${id} já existe.`);
+    const v = { inicio: $('#an-ini', f).value, inicioSem2: $('#an-s2', f).value, fim: $('#an-fim', f).value, fim9: $('#an-fim9', f).value || null, afericao: $('#an-afe', f).value };
+    if (!v.inicio || !v.inicioSem2 || !v.fim || !v.afericao) return msg('Preenche as datas de início, 2.º semestre, fim e aferição.');
+    if (!(v.inicio < v.inicioSem2 && v.inicioSem2 < v.fim)) return msg('As datas têm de seguir a ordem: início, 2.º semestre, fim.');
+    const sem = lerSemAulas($('#an-sem', f).value);
+    if (sem.erros.length) return msg(`Não percebi as linhas ${sem.erros.join(', ')} dos dias sem aulas. Usa por exemplo 21/12/2027 a 31/12/2027 · Natal.`);
+    const depois = { ...a, ...v, id, semAulas: sem.lista, previsto: !$('#an-conf', f).checked, alterado: Date.now() };
+    const aplicar = mudancas => {
+      D.anos[id] = depois;
+      for (const { t, sai, entra } of mudancas || []) {
+        t.aulas = t.aulas.filter(x => !sai.includes(x.data));
+        for (const d of sai) { delete t.presencas[d]; marca('a', t.id, d); }
+        for (const d of entra) { t.aulas.push({ data: d, sem: semestreDe(d, t) }); marca('a', t.id, d); }
+        aulasOrdenadas(t);
+      }
+      if (novo) D.config.anoAtivo = id;
+      guardar(); fecharFolha(); encaminhar();
+    };
+    if (novo) return aplicar();
+    // turmas em uso: acompanhar as mudanças nos dias sem aulas, só daqui para a frente
+    const amanha = somaDias(hojeISO(), 1), mud = [];
+    for (const t of turmasDoAno(id)) {
+      const dias = new Set((t.horario || []).map(h => h.dia)), ult = t.aulas.length ? t.aulas[t.aulas.length - 1].data : fimDaTurma(t);
+      const sai = t.aulas.filter(x => x.data >= amanha && semAulasEm(x.data, depois) && !semAulasEm(x.data, a) && !(aulaRegistada(t, x.data) && !x.faltaProf)).map(x => x.data);
+      const tem = new Set(t.aulas.map(x => x.data)), entra = [];
+      for (let d = amanha > depois.inicio ? amanha : depois.inicio; d <= ult; d = somaDias(d, 1))
+        if (dias.has(data(d).getDay()) && !tem.has(d) && semAulasEm(d, a) && !semAulasEm(d, depois)) entra.push(d);
+      if (sai.length || entra.length) mud.push({ t, sai, entra });
+    }
+    if (!mud.length) return aplicar();
+    const n = k => mud.reduce((s, m) => s + m[k].length, 0);
+    confirmar(`Nas turmas de ${id}: ${n('sai')} aulas futuras saem e ${n('entra')} entram, por causa dos dias sem aulas. Continuar?`, () => aplicar(mud));
+  };
 }
 
 /* ---------- ecrã: turma ---------- */
@@ -480,6 +777,9 @@ function ecraTurma(ecra, tid, sep) {
     <a href="#/turma/${t.id}/alunos" class="${sep === 'alunos' ? 'ativo' : ''}">Alunos</a>
     <a href="#/turma/${t.id}/horario" class="${sep === 'horario' ? 'ativo' : ''}">Horário</a>
     ${ehEF ? `<a href="#/fit/${t.id}/1">FITescola</a><a href="#/aval/${t.id}">Avaliação</a>` : ''}</div>`;
+  if (t.arquivada) h += `<div class="cartao aviso-arq"><span class="etiqueta">arquivada</span> <span class="peq">Turma de ${esc(t.ano)} arquivada${t.arquivadaEm ? ' a ' + esc(dataCurta(t.arquivadaEm)) : ''}. Os registos estão todos aqui para consultar e exportar.</span>
+    <div class="botoes"><button class="prim" id="repor-turma">Repor turma</button></div></div>`;
+  else if (t.ano !== anoDaData(hojeISO())?.id) h += `<p class="peq">Turma do ano letivo ${esc(t.ano)}.</p>`;
   if (sep === 'alunos') {
     h += '<div class="cartao">';
     for (const a of alunosAtivos(t)) {
@@ -512,8 +812,10 @@ function ecraTurma(ecra, tid, sep) {
     h += `<div class="cartao"><label for="nova-aula">Acrescentar uma aula fora do calendário</label>
       <div class="linha"><input type="date" id="nova-aula" class="cresce"><button class="prim" id="add-aula">Acrescentar</button></div></div>`;
   }
-  h += `<div class="botoes"><button id="exp-xlsx">Exportar turma para Excel</button></div><p class="peq" id="msg-exp"></p>`;
+  h += `<div class="botoes"><button id="exp-xlsx">Exportar turma para Excel</button><button id="gerir-turma">${t.arquivada ? 'Gerir turma' : 'Gerir turma (nome, arquivar)'}</button></div><p class="peq" id="msg-exp"></p>`;
   ecra.innerHTML = h;
+  $('#gerir-turma').onclick = () => gerirTurma(t);
+  $('#repor-turma')?.addEventListener('click', () => { t.arquivada = false; t.arquivadaEm = undefined; marca('t', t.id); guardar(); ecraTurma(ecra, tid, sep); });
   if (sep === 'horario') ligarHorario(t);
   $('#novo-aluno')?.addEventListener('click', () => editarAluno(t, null));
   ecra.querySelectorAll('[data-reativar]').forEach(b => b.onclick = () => {
@@ -522,7 +824,7 @@ function ecraTurma(ecra, tid, sep) {
   $('#exp-xlsx').onclick = async () => { $('#msg-exp').textContent = 'A preparar o ficheiro…'; try { await exportarExcel(t); $('#msg-exp').textContent = 'Ficheiro exportado.'; } catch (e) { $('#msg-exp').textContent = 'Erro: ' + e.message; } };
   $('#add-aula')?.addEventListener('click', () => {
     const v = $('#nova-aula').value; if (!v) return;
-    if (!t.aulas.some(a => a.data === v)) { t.aulas.push({ data: v, sem: semestreDe(v) }); marca('a', t.id, v); aulasOrdenadas(t); guardar(); }
+    if (!t.aulas.some(a => a.data === v)) { t.aulas.push({ data: v, sem: semestreDe(v, t) }); marca('a', t.id, v); aulasOrdenadas(t); guardar(); }
     location.hash = `#/aula/${t.id}/${v}`;
   });
 }
@@ -686,7 +988,7 @@ function ecraAluno(ecra, aid) {
     <span class="num">${x.n}</span><div class="nome">${esc(dataCurta(x.data))}<small>${esc([...(r.oc || []), r.nota].filter(Boolean).join(' · '))}</small></div>
     ${r.e && r.e !== 'P' ? `<span class="etiqueta ${r.e === 'F' ? 'mau' : 'aviso'}">${NOME_ESTADO[r.e]}</span>` : ''}</a>`).join('') : '<div class="peq">Nada registado.</div>'}</div>`;
   if (t.disciplina === 'Educação Física') {
-    const idA = idade(a.nascimento, D.config.afericao);
+    const idA = idade(a.nascimento, afericaoDe(t));
     h += '<h2>FITescola</h2>';
     for (const sem of ['1', '2']) {
       const reg = t.fit[sem]?.[a.id];
@@ -714,7 +1016,7 @@ function ecraAluno(ecra, aid) {
 function editarAluno(t, a) {
   const novo = !a;
   const v = a || { n: Math.max(0, ...t.alunos.map(x => x.n || 0)) + 1, sexo: 'M' };
-  const irmas = novo ? D.turmas.filter(x => x !== t && x.nome === t.nome) : [];
+  const irmas = novo ? D.turmas.filter(x => x !== t && x.nome === t.nome && x.ano === t.ano && !x.arquivada) : [];
   const f = abrirFolha(`<div class="forte">${novo ? 'Novo aluno' : 'Editar aluno'} · ${esc(t.nome)} ${esc(t.disciplina)}</div>
     <div class="linha"><div style="width:80px"><label for="al-n">N.º</label><input id="al-n" inputmode="numeric" value="${esc(v.n ?? '')}"></div>
       <div class="cresce"><label for="al-proc">N.º de processo</label><input id="al-proc" value="${esc(v.processo || '')}"></div></div>
@@ -753,13 +1055,17 @@ function editarAluno(t, a) {
 
 /* ---------- editar horário ---------- */
 const DIAS_SEMANA = [1, 2, 3, 4, 5];
-function semAulas(isoStr) { return SEM_AULAS.some(([i, f]) => isoStr >= i && isoStr <= f); }
-function formHorario(t) {
-  const linhas = (t.horario || []).slice().sort((a, b) => a.dia - b.dia || a.inicio.localeCompare(b.inicio));
-  const linha = (h = {}) => `<div class="slot">
+const linhaSlot = (h = {}) => `<div class="slot">
     <select data-c="dia" aria-label="Dia">${DIAS_SEMANA.map(d => `<option value="${d}" ${h.dia === d ? 'selected' : ''}>${DIAS[d]}</option>`).join('')}</select>
     <input data-c="sala" placeholder="Sala" aria-label="Sala" value="${esc(h.sala || '')}"><button class="icone-x" aria-label="Retirar">✕</button>
     <input data-c="inicio" type="time" aria-label="Início" value="${esc(h.inicio || '')}"><input data-c="fim" type="time" aria-label="Fim" value="${esc(h.fim || '')}"></div>`;
+const lerSlots = el => [...el.querySelectorAll('.slot')].map(x => ({
+  dia: +x.querySelector('[data-c="dia"]').value, inicio: x.querySelector('[data-c="inicio"]').value,
+  fim: x.querySelector('[data-c="fim"]').value, sala: x.querySelector('[data-c="sala"]').value.trim(),
+}));
+function formHorario(t) {
+  const linhas = (t.horario || []).slice().sort((a, b) => a.dia - b.dia || a.inicio.localeCompare(b.inicio));
+  const linha = linhaSlot;
   return `<div class="cartao"><p class="peq">Tempos semanais da turma. Mudar só a hora ou a sala não altera as aulas. Se mudares os dias, as aulas a partir da data escolhida são atualizadas: acrescentam-se as dos dias novos (sem feriados nem interrupções letivas) e retiram-se as dos dias que saem, se ainda não tiverem registos.</p>
     <div id="slots">${linhas.map(linha).join('')}</div>
     <template id="slot-novo">${linha({ dia: 1 })}</template>
@@ -771,10 +1077,7 @@ function ligarHorario(t) {
   $('#add-slot').onclick = () => $('#slots').insertAdjacentHTML('beforeend', $('#slot-novo').innerHTML);
   $('#slots').onclick = e => { if (e.target.matches('.icone-x')) e.target.closest('.slot').remove(); };
   $('#guardar-horario').onclick = () => {
-    const novo = [...document.querySelectorAll('#slots .slot')].map(el => ({
-      dia: +el.querySelector('[data-c="dia"]').value, inicio: el.querySelector('[data-c="inicio"]').value,
-      fim: el.querySelector('[data-c="fim"]').value, sala: el.querySelector('[data-c="sala"]').value.trim(),
-    }));
+    const novo = lerSlots($('#slots'));
     if (novo.some(h => !h.inicio || !h.fim)) { $('#hor-msg').textContent = 'Preenche a hora de início e de fim de cada tempo.'; return; }
     const desde = $('#hor-desde').value || somaDias(hojeISO(), 1);
     const plano = planoHorario(t, novo, desde);
@@ -782,7 +1085,7 @@ function ligarHorario(t) {
       t.horario = novo; marca('h', t.id);
       t.aulas = t.aulas.filter(a => !plano.remover.includes(a.data));
       for (const d of plano.remover) { delete t.presencas[d]; marca('a', t.id, d); }
-      for (const d of plano.acrescentar) { t.aulas.push({ data: d, sem: semestreDe(d) }); marca('a', t.id, d); }
+      for (const d of plano.acrescentar) { t.aulas.push({ data: d, sem: semestreDe(d, t) }); marca('a', t.id, d); }
       aulasOrdenadas(t); guardar();
       $('#hor-msg').textContent = `Horário guardado. ${plano.acrescentar.length} aulas acrescentadas, ${plano.remover.length} retiradas.${plano.ficam.length ? ` ${plano.ficam.length} aulas com registos nos dias retirados ficaram (podes removê-las na aula).` : ''}`;
     };
@@ -793,7 +1096,7 @@ function ligarHorario(t) {
 function planoHorario(t, novo, desde) {
   const antes = new Set(t.horario.map(h => h.dia)), depois = new Set(novo.map(h => h.dia));
   const existentes = new Set(t.aulas.map(a => a.data));
-  const fim = t.aulas.length ? t.aulas[t.aulas.length - 1].data : '2027-06-11';
+  const fim = t.aulas.length ? t.aulas[t.aulas.length - 1].data : fimDaTurma(t);
   const remover = [], ficam = [], acrescentar = [];
   for (const a of t.aulas) {
     if (a.data < desde || depois.has(data(a.data).getDay()) || !antes.has(data(a.data).getDay())) continue;
@@ -801,7 +1104,7 @@ function planoHorario(t, novo, desde) {
   }
   for (let d = desde; d <= fim; d = somaDias(d, 1)) {
     const wd = data(d).getDay();
-    if (depois.has(wd) && !antes.has(wd) && !existentes.has(d) && !semAulas(d)) acrescentar.push(d);
+    if (depois.has(wd) && !antes.has(wd) && !existentes.has(d) && !semAulasEm(d, anoDe(t))) acrescentar.push(d);
   }
   return { remover, ficam, acrescentar };
 }
@@ -813,10 +1116,10 @@ function ecraFIT(ecra, tid, sem) {
   const campos = [['vaivem', 'Vaivém'], ['abdominais', 'Abdom.'], ['impulsao', 'Impulsão'], ['velocidade', 'Vel. 40 m'], ['flexD', 'Flex. D'], ['flexE', 'Flex. E']];
   let h = `<div class="separadores"><a href="#/turma/${t.id}/aulas">Aulas</a><a href="#/turma/${t.id}/alunos">Alunos</a>
     <a href="#/fit/${t.id}/1" class="${sem === '1' ? 'ativo' : ''}">FIT 1.º sem.</a><a href="#/fit/${t.id}/2" class="${sem === '2' ? 'ativo' : ''}">FIT 2.º sem.</a><a href="#/aval/${t.id}">Avaliação</a></div>
-    <p class="peq">Idade calculada a ${esc(dataCurta(D.config.afericao))} ${data(D.config.afericao).getFullYear()}. O nível segue os critérios: n.º de testes na Zona Saudável. A flexibilidade conta o pior dos dois lados.</p>
+    <p class="peq">Idade calculada a ${esc(dataCurta(afericaoDe(t)))} ${data(afericaoDe(t)).getFullYear()}. O nível segue os critérios: n.º de testes na Zona Saudável. A flexibilidade conta o pior dos dois lados.</p>
     <div class="tabela"><table><thead><tr><th>N.º</th><th>Aluno</th>${campos.map(c => `<th>${c[1]}</th>`).join('')}<th>Nível</th></tr></thead><tbody>`;
   for (const a of alunosAtivos(t)) {
-    h += `<tr data-aid="${a.id}"><td>${a.n}</td><td class="nomecel">${esc(nomeCurto(a.nome))}<div class="peq">${a.sexo} · ${idade(a.nascimento, D.config.afericao) ?? '—'} anos</div></td>`;
+    h += `<tr data-aid="${a.id}"><td>${a.n}</td><td class="nomecel">${esc(nomeCurto(a.nome))}<div class="peq">${a.sexo} · ${idade(a.nascimento, afericaoDe(t)) ?? '—'} anos</div></td>`;
     h += campos.map(([k]) => `<td><input inputmode="decimal" data-k="${k}" value="${t.fit[sem]?.[a.id]?.[k] ?? ''}"><span class="z" data-z="${k}"></span></td>`).join('');
     h += `<td class="forte" data-nivel></td></tr>`;
   }
@@ -825,7 +1128,7 @@ function ecraFIT(ecra, tid, sem) {
   const atualizar = tr => {
     const [, a] = aluno(tr.dataset.aid);
     const reg = t.fit[sem]?.[a.id];
-    const idA = idade(a.nascimento, D.config.afericao);
+    const idA = idade(a.nascimento, afericaoDe(t));
     for (const [k] of campos) {
       const tk = k.startsWith('flex') ? 'flex' : k;
       const z = zona(tk, reg?.[k], a.sexo, idA);
@@ -866,9 +1169,11 @@ function ecraDefinicoes(ecra) {
     <div class="cartao"><p class="peq">A app guarda sozinha uma cópia por dia (últimas ${COPIAS_DIARIAS} dias) e outra antes de cada importação ou restauro. Ficam neste aparelho: protegem contra enganos, mas não contra a perda do telemóvel, por isso continua a exportar a cópia semanal.</p>
       <div class="peq" id="persistente"></div>
       <div id="lista-copias" class="peq">A carregar…</div></div>
+    <h2>Ano letivo</h2>
+    <div class="cartao">${seletorAno('ano-def')}<p class="peq">Em Gerir anos: calendário de cada ano (dias sem aulas, semestres, aferição FIT), criar o ano seguinte e arquivar as turmas de um ano.</p></div>
     <h2>Excel</h2>
-    <div class="cartao"><p class="peq">Um ficheiro Excel por turma, com presenças, ocorrências, FITescola, avaliação e alunos.</p>
-      <div class="botoes">${D.turmas.map(t => `<button data-exp="${t.id}">${esc(t.nome)} · ${esc({ 'Educação Física': 'EF', 'Oficina': 'Oficina', 'Cidadania e Desenvolvimento': 'Cidadania' }[t.disciplina] || t.disciplina)}</button>`).join('')}</div></div>
+    <div class="cartao"><p class="peq">Um ficheiro Excel por turma de ${esc(D.config.anoAtivo)}, com presenças, ocorrências, FITescola, avaliação e alunos. As turmas arquivadas exportam-se dentro da própria turma.</p>
+      <div class="botoes">${turmasDoAno(D.config.anoAtivo).map(t => `<button data-exp="${t.id}">${esc(t.nome)} · ${esc(sigla(t))}</button>`).join('')}</div></div>
     <h2>Presenças</h2>
     <div class="cartao"><label style="display:flex;gap:10px;align-items:center;color:var(--texto)"><input type="checkbox" id="pres-auto" style="width:auto" ${D.config.presencaAuto ? 'checked' : ''}>
       Aulas com mais de 2 semanas ficam registadas automaticamente</label>
@@ -880,12 +1185,12 @@ function ecraDefinicoes(ecra) {
       Mudar de menu a deslizar o dedo</label>
       <p class="peq">Desliza para a esquerda ou para a direita para passar ao menu seguinte ou anterior. Dentro de uma turma, passa entre Aulas, Alunos, Horário, FITescola e Avaliação. Tabelas largas e campos de escrita não são afetados.</p></div>
     <h2>Avaliação</h2>
-    <div class="cartao"><label for="afericao">Data de aferição da idade (FITescola)</label><input type="date" id="afericao" value="${esc(D.config.afericao)}"></div>
+    <div class="cartao"><label for="afericao">Data de aferição da idade (FITescola) em ${esc(D.config.anoAtivo)}</label><input type="date" id="afericao" value="${esc(D.anos[D.config.anoAtivo].afericao || '')}"></div>
     <h2>Instalar</h2>
     <div class="cartao"><p class="peq">No Android ou no computador (Chrome/Edge): botão abaixo ou menu do browser › Instalar app. No iPhone (Safari): Partilhar › Adicionar ao ecrã principal.</p>
       <button id="instalar" ${pedidoInstalacao ? '' : 'disabled'}>Instalar no dispositivo</button></div>
     <h2>Sobre</h2>
-    <div class="cartao peq">Caderno EF ${VERSAO_APP} · ${esc(D.escola || '')} · ${esc(D.anoLetivo || '')} · ${esc(D.professor || '')}
+    <div class="cartao peq">Caderno EF ${VERSAO_APP} · ${esc(D.escola || '')} · ${esc(D.config.anoAtivo)} · ${esc(D.professor || '')}
       <div class="botoes"><button class="perigo" id="apagar">Apagar todos os dados deste dispositivo</button></div></div>`;
   $('#exportar').onclick = () => {
     D.config.ultimaCopia = new Date().toISOString(); guardar();
@@ -947,7 +1252,8 @@ function ecraDefinicoes(ecra) {
   $('#reg-excecao').onchange = e => { D.config.registoExcecao = e.target.checked; guardar(); };
   $('#deslizar').onchange = e => { D.config.deslizar = e.target.checked; guardar(); };
   $('#pres-auto').onchange = e => { D.config.presencaAuto = e.target.checked; if (e.target.checked) preencherAulasPassadas(); guardar(); };
-  $('#afericao').onchange = e => { if (e.target.value) { D.config.afericao = e.target.value; guardar(); } };
+  $('#afericao').onchange = e => { if (e.target.value) { Object.assign(D.anos[D.config.anoAtivo], { afericao: e.target.value, alterado: Date.now() }); guardar(); } };
+  ligarSeletorAno('ano-def', () => ecraDefinicoes(ecra));
   $('#instalar').onclick = async () => { if (pedidoInstalacao) { pedidoInstalacao.prompt(); pedidoInstalacao = null; } };
   $('#apagar').onclick = () => confirmar('Apagar todos os dados deste dispositivo? Exporta primeiro uma cópia.', async () => {
     await Copias.pontual('Antes de apagar todos os dados');
@@ -1399,7 +1705,7 @@ function ecraTestes(ecra) {
 function desenharTeste(sol) {
   const L = 'ABCD';
   let h = `<div class="botoes nao-imprimir"><button id="sol">${sol ? 'Esconder' : 'Mostrar'} soluções</button><button id="imprimir">Imprimir</button><button id="copiar">Copiar texto</button></div>
-    <div class="cartao folha-teste"><div class="forte">Teste de Educação Física · ${esc(D.escola || '')} · ${esc(D.anoLetivo || '')}</div>
+    <div class="cartao folha-teste"><div class="forte">Teste de Educação Física · ${esc(D.escola || '')} · ${esc(D.config.anoAtivo)}</div>
     <div class="peq">Nome: ____________________________ N.º ____ Turma ____ Data ___/___/______</div><ol>`;
   for (const q of testeAtual) h += `<li style="margin:10px 0"><div>${esc(q.p)}</div>${q.o.map((o, i) => `<div class="peq" style="${sol && i === q.r ? 'color:var(--p);font-weight:700' : ''}">${L[i]}) ${esc(o)}</div>`).join('')}</li>`;
   h += `</ol>${sol ? `<div class="peq">Chave: ${testeAtual.map((q, i) => `${i + 1}-${L[q.r]}`).join('  ')}</div>` : ''}</div>`;
@@ -1434,7 +1740,7 @@ function folhasTurma(t) {
   const folhas = [];
   // Presenças (mesma disposição do caderno: uma coluna por aula)
   const pres = [
-    ['MAPA DE PRESENÇAS', `${t.nome} · ${t.disciplina} · ${D.anoLetivo || ''}`],
+    ['MAPA DE PRESENÇAS', `${t.nome} · ${t.disciplina} · ${t.ano}`],
     ['Legenda', 'P = Presente | F = Falta | FJ = Falta justificada | D = Dispensa | FP = Falta do professor'],
     ['N.º da aula', '', ...aulas.map(a => numAula(a)), '', '1.º S P', '1.º S F', '1.º S FJ', '1.º S D', '2.º S P', '2.º S F', '2.º S FJ', '2.º S D', 'Taxa global'],
     ['Nº', 'Nome completo', ...aulas.map(a => dataPT(a.data))],
@@ -1458,7 +1764,7 @@ function folhasTurma(t) {
     for (const sem of ['1', '2']) {
       fit.push([`${sem}.º SEMESTRE`], ['Nº', 'Nome', 'Sexo', 'Idade', 'Vaivém (percursos)', 'Zona Vaivém', 'Abdominais (rep)', 'Zona Abdominais', 'Impulsão horizontal (cm)', 'Zona Impulsão', 'Velocidade 40 m (s)', 'Zona Velocidade', 'Flexibilidade MI D (cm)', 'Flexibilidade MI E (cm)', 'Zona Flexibilidade', 'Testes na ZS', 'Nível FIT']);
       for (const a of al) {
-        const reg = t.fit[sem]?.[a.id] || {}; const id = idade(a.nascimento, D.config.afericao);
+        const reg = t.fit[sem]?.[a.id] || {}; const id = idade(a.nascimento, afericaoDe(t));
         const z = k => NOME_ZONA[zona(k, valorTeste(reg, k), a.sexo, id)] || '';
         const rs = resumoFIT(t, a, sem);
         fit.push([a.n, a.nome, a.sexo === 'F' ? 'Feminino' : 'Masculino', id ?? '', reg.vaivem ?? '', z('vaivem'), reg.abdominais ?? '', z('abdominais'), reg.impulsao ?? '', z('impulsao'), reg.velocidade ?? '', z('velocidade'), reg.flexD ?? '', reg.flexE ?? '', z('flex'), rs.feitos ? `${rs.naZS}/${rs.feitos}` : '', rs.nivel ?? '']);
@@ -1500,15 +1806,15 @@ async function exportarExcel(t) {
     XLSX.utils.book_append_sheet(wb, ws, nome.slice(0, 31));
   }
   const buf = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
-  const curto = { 'Educação Física': 'EF', 'Oficina': 'Oficina', 'Cidadania e Desenvolvimento': 'Cidadania' }[t.disciplina] || 'Turma';
-  await entregarFicheiro(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${curto}_${t.nome.replace(/[^0-9A-Za-z]/g, '')}_${hojeISO()}.xlsx`);
+  const curto = (SIGLA[t.disciplina] || t.disciplina || 'Turma').replace(/[^0-9A-Za-z]/g, '');
+  await entregarFicheiro(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${curto}_${t.nome.replace(/[^0-9A-Za-z]/g, '')}_${t.ano.replace('/', '-')}_${hojeISO()}.xlsx`);
 }
 
 /* ---------- aulas passadas sem registo: todos presentes ---------- */
 function preencherAulasPassadas() {
   if (!D || !D.config.presencaAuto) return 0;
   const limite = somaDias(hojeISO(), -DIAS_AUTO); let n = 0;
-  for (const t of D.turmas) for (const a of t.aulas) {
+  for (const t of turmasEmUso()) for (const a of t.aulas) {
     if (a.faltaProf || a.data > limite) continue;
     const reg = (t.presencas[a.data] ||= {});
     const vazia = !Object.values(reg).some(r => r.e);

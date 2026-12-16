@@ -171,3 +171,9 @@ a.botao { text-decoration: none; display: inline-block; }
 #abertura .ab-versao { font-size: .95rem; opacity: .85; min-height: 1.2em; }
 #abertura .ab-autor { position: absolute; bottom: calc(28px + env(safe-area-inset-bottom)); font-size: .85rem; opacity: .8; line-height: 1.4; }
 #abertura.sai { opacity: 0; pointer-events: none; }
+
+/* turmas arquivadas */
+details.arquivadas { margin-top: 16px; }
+details.arquivadas summary { cursor: pointer; font-weight: 600; padding: 8px 0; color: var(--suave); }
+details.arquivadas .cartao { opacity: .8; }
+.aviso-arq { border-left: 4px solid var(--fj); }
