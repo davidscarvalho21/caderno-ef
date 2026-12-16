@@ -2,7 +2,7 @@
 /* Caderno EF: app de registo do professor de Educação Física.
    Os dados ficam só neste dispositivo (IndexedDB). Cópias de segurança em ficheiro JSON. */
 
-const VERSAO_APP = '0.12.0';
+const VERSAO_APP = '0.13.0';
 const DIAS_AUTO = 14; // aulas com mais de 2 semanas ficam registadas automaticamente
 const DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -24,11 +24,12 @@ const BD = {
   _db: null,
   abrir() {
     return this._db ||= new Promise((ok, erro) => {
-      const r = indexedDB.open('caderno-ef', 2);
+      const r = indexedDB.open('caderno-ef', 3);
       r.onupgradeneeded = () => {
         const db = r.result;
         if (!db.objectStoreNames.contains('estado')) db.createObjectStore('estado');
         if (!db.objectStoreNames.contains('copias')) db.createObjectStore('copias');
+        if (!db.objectStoreNames.contains('videos')) db.createObjectStore('videos');
       };
       r.onsuccess = () => ok(r.result);
       r.onerror = () => { this._db = null; erro(r.error); };
@@ -220,6 +221,7 @@ function encaminhar() {
   if (r === 'aval') { marcarMenu('turmas'); return ecraAvaliacao(ecra, a1, a2 || String(semestreDe(hojeISO()))); }
   if (r === 'mod') { marcarMenu('turmas'); return ecraModalidade(ecra, a1, a2, partes[3]); }
   if (r === 'testes') { marcarMenu('testes'); return ecraTestes(ecra); }
+  if (r === 'videos') { marcarMenu('videos'); return ecraVideos(ecra, a1); }
   if (r === 'definicoes') { marcarMenu('definicoes'); return ecraDefinicoes(ecra); }
   marcarMenu('hoje');
   ecraHoje(ecra, r === 'dia' ? a1 : hojeISO());
@@ -235,7 +237,7 @@ function destinoDeslizar(dir) {
   const sep = [...document.querySelectorAll('#ecra .separadores a')];
   const iSep = sep.findIndex(a => a.classList.contains('ativo'));
   // fora dos separadores, só nos ecrãs principais (não numa aula, aluno ou modalidade abertos)
-  if (iSep < 0 && !['', 'dia', 'turmas', 'testes', 'definicoes'].includes(location.hash.replace(/^#\/?/, '').split('/')[0])) return null;
+  if (iSep < 0 && !['', 'dia', 'turmas', 'testes', 'videos', 'definicoes'].includes(location.hash.replace(/^#\/?/, '').split('/')[0])) return null;
   const lista = iSep >= 0 ? sep : [...document.querySelectorAll('#menu a')];
   const i = iSep >= 0 ? iSep : lista.findIndex(a => a.classList.contains('ativo'));
   if (i < 0) return null;
@@ -325,6 +327,7 @@ function ligarImportacao() {
 }
 function normalizar(x) {
   x.config = Object.assign({ afericao: '2026-10-01', ultimaCopia: null, presencaAuto: true, registoExcecao: true, deslizar: true }, x.config || {});
+  x.meusVideos ||= [];
   for (const t of x.turmas) {
     t.aval ||= {}; t.aval['1'] ||= {}; t.aval['2'] ||= {};
     for (const k of ['1', '2']) { const v = t.aval[k]; v.mod ||= {}; v.emp ||= {}; v.conh ||= {}; v.final ||= {}; }
@@ -396,6 +399,11 @@ function juntarDados(L, R) {
     for (const dia of Object.keys(t.presencas)) if (!validas.has(dia)) delete t.presencas[dia];
     aulasOrdenadas(t);
   }
+  // links de vídeos: junta os que só existem na cópia (menos os apagados neste aparelho)
+  L.meusVideos ||= []; L.videosApagados ||= [];
+  for (const id of R.videosApagados || []) if (!L.videosApagados.includes(id)) L.videosApagados.push(id);
+  for (const v of R.meusVideos || []) if (!L.meusVideos.some(x => x.id === v.id)) { L.meusVideos.push(structuredClone(v)); c.novos++; }
+  L.meusVideos = L.meusVideos.filter(v => !L.videosApagados.includes(v.id));
   if (R.config?.ultimaCopia && (!L.config.ultimaCopia || R.config.ultimaCopia > L.config.ultimaCopia)) L.config.ultimaCopia = R.config.ultimaCopia;
   return c;
 }
@@ -1099,7 +1107,8 @@ function ecraModalidade(ecra, tid, sem, mod) {
         <div class="estados">${[1, 2, 3, 4, 5].map(n => `<button data-n="${n}" class="${v[ci] === n ? 'on' : ''}" data-e="P">${n}</button>`).join('')}</div></div>`;
     }
     h += `</div><details class="cartao"><summary class="peq">Rubrica da escala 1 a 5</summary><div class="peq">
-      1 Muito Insuficiente: não executa nem decide adequadamente.<br>2 Insuficiente: executa parcialmente, com erros frequentes.<br>3 Suficiente: executa e decide nas situações simples.<br>4 Bom: executa com correção e decide oportunamente.<br>5 Muito Bom: executa com elevada correção e adapta decisões.</div></details>`;
+      1 Muito Insuficiente: não executa nem decide adequadamente.<br>2 Insuficiente: executa parcialmente, com erros frequentes.<br>3 Suficiente: executa e decide nas situações simples.<br>4 Bom: executa com correção e decide oportunamente.<br>5 Muito Bom: executa com elevada correção e adapta decisões.</div></details>
+      ${VIDEOS[mod] ? `<a class="cartao linha" href="#/videos/${encodeURIComponent(mod)}"><span class="cresce">🎬 Vídeos dos gestos técnicos de ${esc(mod)}</span><span class="peq">›</span></a>` : ''}`;
     ecra.innerHTML = h;
   };
   desenhar();
@@ -1112,6 +1121,152 @@ function ecraModalidade(ecra, tid, sem, mod) {
     if (!v.some(x => x)) delete porAluno[aid];
     marca('m', t.id, sem, mod, aid, ci); guardar(); desenhar();
   };
+}
+
+/* ---------- vídeos dos gestos técnicos ----------
+   Vídeos sugeridos: leitor oficial do YouTube incorporado (youtube-nocookie), precisam de internet.
+   Os meus vídeos: ligações (guardadas nos dados, vão nas cópias) ou ficheiros do aparelho
+   (guardados só neste aparelho, na loja 'videos' do IndexedDB, funcionam sem internet). */
+const MOD_VIDEOS = () => [...Object.keys(VIDEOS), 'Outros'];
+function idYouTube(url) {
+  const m = String(url || '').trim().match(/(?:youtube(?:-nocookie)?\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([\w-]{11})/i);
+  return m ? m[1] : null;
+}
+const FicheirosVideo = {
+  listar() { return BD.pedido('videos', 'readonly', s => s.getAll()).then(l => l || []); },
+  ler(id) { return BD.pedido('videos', 'readonly', s => s.get(id)); },
+  pôr(v) { return BD.pedido('videos', 'readwrite', s => s.put(v, v.id)); },
+  apagar(id) { return BD.pedido('videos', 'readwrite', s => s.delete(id)); },
+};
+const tamanho = b => b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`;
+const miniatura = id => `https://i.ytimg.com/vi/${id}/mqdefault.jpg`;
+let urlObjetoVideo = null;
+function libertarVideo() { if (urlObjetoVideo) { URL.revokeObjectURL(urlObjetoVideo); urlObjetoVideo = null; } }
+
+function ecraVideos(ecra, mod) {
+  if (!mod) {
+    definirTopo('Vídeos', false);
+    const meus = D.meusVideos || [];
+    let h = `<p class="peq">Vídeos dos gestos técnicos para mostrar aos alunos. Os sugeridos são do YouTube e precisam de internet. Os teus vídeos guardados no aparelho funcionam sem internet.</p>`;
+    h += MOD_VIDEOS().map(m => {
+      const n = (VIDEOS[m] || []).length, nm = meus.filter(v => v.mod === m).length;
+      return `<a class="cartao linha" href="#/videos/${encodeURIComponent(m)}"><div class="cresce"><div class="forte">${esc(m)}</div>
+        <div class="peq">${n ? `${n} vídeos sugeridos` : 'Sem sugestões'}${nm ? ` · <span class="vid-meus-n" data-m="${esc(m)}">${nm}</span> teus` : ''}</div></div><span class="peq">›</span></a>`;
+    }).join('');
+    ecra.innerHTML = h;
+    // contar também os ficheiros guardados no aparelho
+    FicheirosVideo.listar().then(fs => {
+      if (!fs.length || !location.hash.match(/^#\/videos\/?$/)) return;
+      ecra.querySelectorAll('a.cartao').forEach(a => {
+        const m = decodeURIComponent(a.getAttribute('href').split('/')[2]);
+        const n = meus.filter(v => v.mod === m).length + fs.filter(f => f.mod === m).length;
+        const nm = (VIDEOS[m] || []).length;
+        if (n) a.querySelector('.peq').innerHTML = `${nm ? `${nm} vídeos sugeridos` : 'Sem sugestões'} · ${n} teus`;
+      });
+    }).catch(() => {});
+    return;
+  }
+  definirTopo(`Vídeos · ${mod}`, true);
+  const sug = VIDEOS[mod] || [];
+  const desenhar = async () => {
+    let ficheiros = [];
+    try { ficheiros = (await FicheirosVideo.listar()).filter(f => f.mod === mod); } catch { }
+    const links = (D.meusVideos || []).filter(v => v.mod === mod);
+    let h = `<h2>Os meus vídeos</h2><div class="cartao">`;
+    if (!links.length && !ficheiros.length) h += `<p class="peq">Ainda não tens vídeos teus nesta modalidade. Podes juntar um link (YouTube, Drive…) ou um vídeo do telemóvel, por exemplo uma demonstração gravada por ti.</p>`;
+    for (const v of links) h += `<div class="aluno"><button class="vid-mini" data-link="${esc(v.id)}" aria-label="Ver">${idYouTube(v.url) ? `<img src="${miniatura(idYouTube(v.url))}" alt="" loading="lazy" onerror="this.remove()">` : ''}<span>▶</span></button>
+      <div class="nome"><b>${esc(v.titulo)}</b><small style="color:var(--suave)">Link · ${esc(idYouTube(v.url) ? 'YouTube' : (() => { try { return new URL(v.url).hostname; } catch { return v.url; } })())}</small></div>
+      <button data-apagar-link="${esc(v.id)}" aria-label="Apagar">✕</button></div>`;
+    for (const f of ficheiros) h += `<div class="aluno"><button class="vid-mini" data-fich="${esc(f.id)}" aria-label="Ver"><span>▶</span></button>
+      <div class="nome"><b>${esc(f.titulo)}</b><small style="color:var(--suave)">Neste aparelho · ${tamanho(f.tam || 0)} · funciona sem internet</small></div>
+      <button data-apagar-fich="${esc(f.id)}" aria-label="Apagar">✕</button></div>`;
+    h += `<div class="botoes" style="align-items:center"><button id="add-link">+ Link</button><label class="botao">+ Vídeo do aparelho<input type="file" id="add-fich" accept="video/*" hidden></label></div></div>`;
+    if (sug.length) {
+      h += `<h2>Sugeridos</h2><p class="peq">Vídeos públicos do YouTube, vistos no leitor oficial. A fonte aparece em cada vídeo.${navigator.onLine ? '' : ' <b>Sem internet: os vídeos sugeridos não abrem.</b>'}</p>`;
+      let sec = null;
+      for (const [i, v] of sug.entries()) {
+        if (v.s && v.s !== sec) { sec = v.s; h += `<div class="peq forte" style="margin:12px 4px 6px">${esc(sec)}</div>`; }
+        h += `<div class="cartao vid-cartao" data-sug="${i}" role="button" tabindex="0"><div class="vid-mini grande"><img src="${miniatura(v.v)}" alt="" loading="lazy" onerror="this.remove()"><span>▶</span></div>
+          <div class="cresce"><div class="forte">${esc(v.g)}</div><div class="peq">${esc(v.p)}</div><div class="peq vid-fonte">Fonte: ${esc(v.c)} (YouTube)</div></div></div>`;
+      }
+    }
+    ecra.innerHTML = h;
+  };
+  desenhar();
+  ecra.onclick = async e => {
+    const b = e.target.closest('[data-sug], [data-link], [data-fich], [data-apagar-link], [data-apagar-fich], #add-link');
+    if (!b) return;
+    if (b.dataset.sug != null) { const v = sug[+b.dataset.sug]; return abrirVideoYT(v.v, v.g, `${v.c} (YouTube)`, v.p); }
+    if (b.dataset.link) {
+      const v = D.meusVideos.find(x => x.id === b.dataset.link); if (!v) return;
+      const yt = idYouTube(v.url);
+      return yt ? abrirVideoYT(yt, v.titulo, 'O teu link (YouTube)') : window.open(v.url, '_blank', 'noopener');
+    }
+    if (b.dataset.fich) {
+      const f = await FicheirosVideo.ler(b.dataset.fich); if (!f) return;
+      libertarVideo(); urlObjetoVideo = URL.createObjectURL(f.blob);
+      const fl = abrirFolha(`<div class="forte">${esc(f.titulo)}</div><video class="vid-leitor" src="${urlObjetoVideo}" controls playsinline autoplay></video>
+        <div class="botoes"><button id="vid-ecra">Ecrã inteiro</button><button id="vid-fechar">Fechar</button></div>`);
+      fl.firstElementChild.classList.add('painel-video');
+      const vid = $('video', fl);
+      $('#vid-ecra', fl).onclick = () => (vid.requestFullscreen ? vid.requestFullscreen() : vid.webkitEnterFullscreen?.());
+      $('#vid-fechar', fl).onclick = () => { fecharFolha(); libertarVideo(); };
+      return;
+    }
+    if (b.dataset.apagarLink) return confirmar('Apagar este link da lista?', () => {
+      D.meusVideos = D.meusVideos.filter(x => x.id !== b.dataset.apagarLink);
+      (D.videosApagados ||= []).push(b.dataset.apagarLink); guardar(); desenhar();
+    });
+    if (b.dataset.apagarFich) return confirmar('Apagar este vídeo do aparelho? Não pode ser recuperado.', async () => { await FicheirosVideo.apagar(b.dataset.apagarFich); desenhar(); });
+    if (b.id === 'add-link') {
+      const f = abrirFolha(`<div class="forte">Juntar um link</div>
+        <label for="lk-url">Endereço do vídeo</label><input id="lk-url" type="url" placeholder="https://youtu.be/…" autocomplete="off">
+        <label for="lk-tit">Título (gesto técnico)</label><input id="lk-tit" type="text" placeholder="Ex.: Lançamento na passada">
+        <label for="lk-mod">Modalidade</label><select id="lk-mod">${MOD_VIDEOS().map(m => `<option ${m === mod ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select>
+        <p class="peq">Links do YouTube abrem dentro da app. Outros (Drive, Vimeo…) abrem numa nova janela. Os links vão nas cópias de segurança.</p>
+        <p class="peq" id="lk-msg"></p><div class="botoes"><button id="nao">Cancelar</button><button class="prim" id="sim">Guardar</button></div>`);
+      $('#nao', f).onclick = fecharFolha;
+      $('#sim', f).onclick = () => {
+        const url = $('#lk-url', f).value.trim();
+        if (!/^https?:\/\/\S+$/i.test(url)) { $('#lk-msg', f).textContent = 'Escreve um endereço completo, começado por https://'; return; }
+        const titulo = $('#lk-tit', f).value.trim() || (idYouTube(url) ? 'Vídeo do YouTube' : 'Vídeo');
+        (D.meusVideos ||= []).push({ id: 'v' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), mod: $('#lk-mod', f).value, titulo, url, criado: new Date().toISOString() });
+        guardar(); fecharFolha(); desenhar();
+      };
+      setTimeout(() => $('#lk-url', f)?.focus(), 50);
+    }
+  };
+  ecra.onkeydown = e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-sug]')) { e.preventDefault(); e.target.click(); } };
+  ecra.onchange = async e => {
+    if (e.target.id !== 'add-fich') return;
+    const fich = e.target.files[0]; e.target.value = ''; if (!fich) return;
+    const tit = fich.name.replace(/\.[^.]+$/, '');
+    const f = abrirFolha(`<div class="forte">Guardar vídeo no aparelho</div>
+      <p class="peq">${esc(fich.name)} · ${tamanho(fich.size)}. Fica guardado só neste aparelho e funciona sem internet. Não vai nas cópias de segurança.${fich.size > 300e6 ? ' <b>É um vídeo grande: pode ocupar muito espaço.</b>' : ''}</p>
+      <label for="fc-tit">Título (gesto técnico)</label><input id="fc-tit" type="text" value="${esc(tit)}">
+      <label for="fc-mod">Modalidade</label><select id="fc-mod">${MOD_VIDEOS().map(m => `<option ${m === mod ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select>
+      <p class="peq" id="fc-msg"></p><div class="botoes"><button id="nao">Cancelar</button><button class="prim" id="sim">Guardar</button></div>`);
+    $('#nao', f).onclick = fecharFolha;
+    $('#sim', f).onclick = async () => {
+      $('#sim', f).disabled = true; $('#fc-msg', f).textContent = 'A guardar…';
+      try {
+        await FicheirosVideo.pôr({ id: 'f' + Date.now().toString(36), mod: $('#fc-mod', f).value, titulo: $('#fc-tit', f).value.trim() || tit, tam: fich.size, tipo: fich.type, blob: fich, criado: new Date().toISOString() });
+        protegerArmazenamento(); fecharFolha(); desenhar();
+      } catch (err) { $('#sim', f).disabled = false; $('#fc-msg', f).textContent = 'Não foi possível guardar (falta de espaço?): ' + err.message; }
+    };
+  };
+}
+function abrirVideoYT(id, titulo, fonte, pontos) {
+  const url = `https://www.youtube.com/watch?v=${id}`;
+  const corpo = navigator.onLine
+    ? `<div class="vid-moldura"><iframe src="https://www.youtube-nocookie.com/embed/${id}?rel=0&playsinline=1&modestbranding=1" title="${esc(titulo)}" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>`
+    : `<p class="cartao peq">Sem ligação à internet. Este vídeo só abre com internet. Para usar no pavilhão sem rede, grava ou guarda o teu próprio vídeo em "Os meus vídeos".</p>`;
+  const f = abrirFolha(`<div class="forte">${esc(titulo)}</div>${corpo}
+    ${pontos ? `<p class="peq"><b>Pontos-chave:</b> ${esc(pontos)}</p>` : ''}
+    <p class="peq vid-fonte">Fonte: ${esc(fonte)}</p>
+    <div class="botoes"><a class="botao" href="${url}" target="_blank" rel="noopener">Abrir no YouTube</a><button id="vid-fechar">Fechar</button></div>`);
+  f.firstElementChild.classList.add('painel-video');
+  $('#vid-fechar', f).onclick = fecharFolha;
 }
 
 /* ---------- testes de conhecimentos ---------- */
