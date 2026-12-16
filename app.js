@@ -2,7 +2,7 @@
 /* Caderno EF: app de registo do professor de Educação Física.
    Os dados ficam só neste dispositivo (IndexedDB). Cópias de segurança em ficheiro JSON. */
 
-const VERSAO_APP = '0.11.0';
+const VERSAO_APP = '0.12.0';
 const DIAS_AUTO = 14; // aulas com mais de 2 semanas ficam registadas automaticamente
 const DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
