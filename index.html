@@ -20,6 +20,7 @@
   <div class="ab-autor">Made by David Carvalho<br>for personal use only</div>
 </div>
 <header id="topo">
+  <button id="abrir-gaveta" class="icone" aria-label="Abrir o menu de definições" aria-controls="gaveta" aria-expanded="false">☰</button>
   <button id="voltar" class="icone" aria-label="Voltar" hidden>‹</button>
   <h1 id="titulo">Caderno EF</h1>
   <span id="estado-gravacao" aria-live="polite"></span>
@@ -30,8 +31,9 @@
   <a href="#/turmas" data-r="turmas"><span>👥</span>Turmas</a>
   <a href="#/testes" data-r="testes"><span>📝</span>Testes</a>
   <a href="#/videos" data-r="videos"><span>🎬</span>Vídeos</a>
-  <a href="#/definicoes" data-r="definicoes"><span>⚙️</span>Definições</a>
+  <a href="#/docs" data-r="docs"><span>📁</span>Docs</a>
 </nav>
+<div id="gaveta" hidden><nav class="gaveta-painel" aria-label="Definições"></nav></div>
 <div id="folha" hidden></div>
 <script src="dados-fixos.js"></script>
 <script src="app.js"></script>
