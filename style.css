@@ -155,3 +155,9 @@ td.nomecel { min-width: 120px; }
 .vid-leitor { width: 100%; max-height: 60vh; margin: 10px 0; background: #000; border-radius: 10px; }
 a.botao { text-decoration: none; display: inline-block; }
 @media (max-width: 420px) { .vid-mini.grande { width: 96px; height: 54px; } }
+.btn-classroom { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
+.btn-classroom img { width: 20px; height: 20px; }
+.btn-classroom.so-icone { flex: none; width: 36px; height: 36px; justify-content: center; border-radius: 8px; border: 1px solid var(--linha); background: #fff; font-size: .62rem; color: var(--suave); }
+.btn-classroom.so-icone img { width: 24px; height: 24px; }
+.doc-mini { width: 40px; background: #e9f0fa; }
+.doc-mini span { background: none; color: inherit; }
