@@ -2,7 +2,7 @@
 /* Caderno EF: app de registo do professor de Educação Física.
    Os dados ficam só neste dispositivo (IndexedDB). Cópias de segurança em ficheiro JSON. */
 
-const VERSAO_APP = '0.13.0';
+const VERSAO_APP = '0.14.0';
 const DIAS_AUTO = 14; // aulas com mais de 2 semanas ficam registadas automaticamente
 const DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -327,7 +327,7 @@ function ligarImportacao() {
 }
 function normalizar(x) {
   x.config = Object.assign({ afericao: '2026-10-01', ultimaCopia: null, presencaAuto: true, registoExcecao: true, deslizar: true }, x.config || {});
-  x.meusVideos ||= [];
+  x.meusVideos ||= []; x.meusDocs ||= [];
   for (const t of x.turmas) {
     t.aval ||= {}; t.aval['1'] ||= {}; t.aval['2'] ||= {};
     for (const k of ['1', '2']) { const v = t.aval[k]; v.mod ||= {}; v.emp ||= {}; v.conh ||= {}; v.final ||= {}; }
@@ -404,6 +404,11 @@ function juntarDados(L, R) {
   for (const id of R.videosApagados || []) if (!L.videosApagados.includes(id)) L.videosApagados.push(id);
   for (const v of R.meusVideos || []) if (!L.meusVideos.some(x => x.id === v.id)) { L.meusVideos.push(structuredClone(v)); c.novos++; }
   L.meusVideos = L.meusVideos.filter(v => !L.videosApagados.includes(v.id));
+  // links de documentos: a mesma regra
+  L.meusDocs ||= []; L.docsApagados ||= [];
+  for (const id of R.docsApagados || []) if (!L.docsApagados.includes(id)) L.docsApagados.push(id);
+  for (const d of R.meusDocs || []) if (!L.meusDocs.some(x => x.id === d.id)) { L.meusDocs.push(structuredClone(d)); c.novos++; }
+  L.meusDocs = L.meusDocs.filter(d => !L.docsApagados.includes(d.id));
   if (R.config?.ultimaCopia && (!L.config.ultimaCopia || R.config.ultimaCopia > L.config.ultimaCopia)) L.config.ultimaCopia = R.config.ultimaCopia;
   return c;
 }
@@ -1140,18 +1145,44 @@ const FicheirosVideo = {
 };
 const tamanho = b => b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`;
 const miniatura = id => `https://i.ytimg.com/vi/${id}/mqdefault.jpg`;
+/* Partilhar no Google Classroom: botão oficial por URL (classroom.google.com/share).
+   Abre o Classroom no browser com a conta do professor, que escolhe a turma e o tipo de publicação.
+   A app não usa a API do Classroom nem guarda nenhuma conta. */
+const ICONE_CLASSROOM = 'https://www.gstatic.com/classroom/logo_square_48.svg';
+function urlClassroom(url, titulo, texto) {
+  const q = new URLSearchParams({ url });
+  if (titulo) q.set('title', titulo);
+  if (texto) q.set('body', texto);
+  return `https://classroom.google.com/share?${q}`;
+}
+const botaoClassroom = (url, titulo, texto, rotulo = 'Partilhar no Classroom') =>
+  `<a class="botao btn-classroom" href="${esc(urlClassroom(url, titulo, texto))}" target="_blank" rel="noopener" title="Partilhar no Google Classroom"><img src="${ICONE_CLASSROOM}" alt="" onerror="this.remove()">${rotulo ? `<span>${esc(rotulo)}</span>` : ''}</a>`;
+const iconeClassroom = (url, titulo, texto) =>
+  `<a class="btn-classroom so-icone" href="${esc(urlClassroom(url, titulo, texto))}" target="_blank" rel="noopener" aria-label="Partilhar no Google Classroom" title="Partilhar no Google Classroom"><img src="${ICONE_CLASSROOM}" alt="Classroom" onerror="this.replaceWith('Classroom')"></a>`;
+const hostDe = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return u; } };
+function tipoDoc(url) {
+  const h = hostDe(url), u = String(url);
+  if (/docs\.google\.com\/document/.test(u)) return 'Google Docs';
+  if (/docs\.google\.com\/presentation/.test(u)) return 'Google Slides';
+  if (/docs\.google\.com\/spreadsheets/.test(u)) return 'Google Sheets';
+  if (/docs\.google\.com\/forms|forms\.gle/.test(u)) return 'Google Forms';
+  if (/drive\.google\.com/.test(u)) return 'Google Drive';
+  if (/\.pdf(\?|#|$)/i.test(u)) return 'PDF';
+  return h;
+}
+const novoId = l => l + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 let urlObjetoVideo = null;
 function libertarVideo() { if (urlObjetoVideo) { URL.revokeObjectURL(urlObjetoVideo); urlObjetoVideo = null; } }
 
 function ecraVideos(ecra, mod) {
   if (!mod) {
-    definirTopo('Vídeos', false);
-    const meus = D.meusVideos || [];
-    let h = `<p class="peq">Vídeos dos gestos técnicos para mostrar aos alunos. Os sugeridos são do YouTube e precisam de internet. Os teus vídeos guardados no aparelho funcionam sem internet.</p>`;
+    definirTopo('Vídeos e documentos', false);
+    const meus = D.meusVideos || [], docs = D.meusDocs || [];
+    let h = `<p class="peq">Vídeos dos gestos técnicos para mostrar aos alunos. Os sugeridos são do YouTube e precisam de internet. Os teus vídeos guardados no aparelho funcionam sem internet. Em cada modalidade podes também guardar links de documentos (Drive, Docs, PDF…). Vídeos e documentos com link podem ser partilhados no Google Classroom.</p>`;
     h += MOD_VIDEOS().map(m => {
-      const n = (VIDEOS[m] || []).length, nm = meus.filter(v => v.mod === m).length;
+      const n = (VIDEOS[m] || []).length, nm = meus.filter(v => v.mod === m).length, nd = docs.filter(d => d.mod === m).length;
       return `<a class="cartao linha" href="#/videos/${encodeURIComponent(m)}"><div class="cresce"><div class="forte">${esc(m)}</div>
-        <div class="peq">${n ? `${n} vídeos sugeridos` : 'Sem sugestões'}${nm ? ` · <span class="vid-meus-n" data-m="${esc(m)}">${nm}</span> teus` : ''}</div></div><span class="peq">›</span></a>`;
+        <div class="peq"><span class="vid-n">${n ? `${n} vídeos sugeridos` : 'Sem sugestões'}${nm ? ` · ${nm} teus` : ''}</span>${nd ? ` · ${nd} ${nd === 1 ? 'documento' : 'documentos'}` : ''}</div></div><span class="peq">›</span></a>`;
     }).join('');
     ecra.innerHTML = h;
     // contar também os ficheiros guardados no aparelho
@@ -1161,12 +1192,12 @@ function ecraVideos(ecra, mod) {
         const m = decodeURIComponent(a.getAttribute('href').split('/')[2]);
         const n = meus.filter(v => v.mod === m).length + fs.filter(f => f.mod === m).length;
         const nm = (VIDEOS[m] || []).length;
-        if (n) a.querySelector('.peq').innerHTML = `${nm ? `${nm} vídeos sugeridos` : 'Sem sugestões'} · ${n} teus`;
+        if (n) a.querySelector('.vid-n').textContent = `${nm ? `${nm} vídeos sugeridos` : 'Sem sugestões'} · ${n} teus`;
       });
     }).catch(() => {});
     return;
   }
-  definirTopo(`Vídeos · ${mod}`, true);
+  definirTopo(`Vídeos e docs · ${mod}`, true);
   const sug = VIDEOS[mod] || [];
   const desenhar = async () => {
     let ficheiros = [];
@@ -1176,11 +1207,19 @@ function ecraVideos(ecra, mod) {
     if (!links.length && !ficheiros.length) h += `<p class="peq">Ainda não tens vídeos teus nesta modalidade. Podes juntar um link (YouTube, Drive…) ou um vídeo do telemóvel, por exemplo uma demonstração gravada por ti.</p>`;
     for (const v of links) h += `<div class="aluno"><button class="vid-mini" data-link="${esc(v.id)}" aria-label="Ver">${idYouTube(v.url) ? `<img src="${miniatura(idYouTube(v.url))}" alt="" loading="lazy" onerror="this.remove()">` : ''}<span>▶</span></button>
       <div class="nome"><b>${esc(v.titulo)}</b><small style="color:var(--suave)">Link · ${esc(idYouTube(v.url) ? 'YouTube' : (() => { try { return new URL(v.url).hostname; } catch { return v.url; } })())}</small></div>
-      <button data-apagar-link="${esc(v.id)}" aria-label="Apagar">✕</button></div>`;
+      ${iconeClassroom(v.url, v.titulo, `${mod}: ${v.titulo}`)}<button data-apagar-link="${esc(v.id)}" aria-label="Apagar">✕</button></div>`;
     for (const f of ficheiros) h += `<div class="aluno"><button class="vid-mini" data-fich="${esc(f.id)}" aria-label="Ver"><span>▶</span></button>
-      <div class="nome"><b>${esc(f.titulo)}</b><small style="color:var(--suave)">Neste aparelho · ${tamanho(f.tam || 0)} · funciona sem internet</small></div>
+      <div class="nome"><b>${esc(f.titulo)}</b><small style="color:var(--suave)">Neste aparelho · ${tamanho(f.tam || 0)} · funciona sem internet · sem link para o Classroom</small></div>
       <button data-apagar-fich="${esc(f.id)}" aria-label="Apagar">✕</button></div>`;
     h += `<div class="botoes" style="align-items:center"><button id="add-link">+ Link</button><label class="botao">+ Vídeo do aparelho<input type="file" id="add-fich" accept="video/*" hidden></label></div></div>`;
+    const docs = (D.meusDocs || []).filter(d => d.mod === mod);
+    h += `<h2>Documentos</h2><div class="cartao">`;
+    if (!docs.length) h += `<p class="peq">Guarda aqui os links dos teus documentos desta modalidade (fichas, regulamentos, apresentações no Drive…) para os abrires ou partilhares no Classroom com um toque.</p>`;
+    for (const d of docs) h += `<div class="aluno"><button class="vid-mini doc-mini" data-doc="${esc(d.id)}" aria-label="Abrir"><span>📄</span></button>
+      <div class="nome"><b>${esc(d.titulo)}</b><small style="color:var(--suave)">${esc(tipoDoc(d.url))}${d.nota ? ` · ${esc(d.nota)}` : ''}</small></div>
+      ${iconeClassroom(d.url, d.titulo, d.nota || `${mod}: ${d.titulo}`)}<button data-apagar-doc="${esc(d.id)}" aria-label="Apagar">✕</button></div>`;
+    h += `<div class="botoes"><button id="add-doc">+ Documento</button></div>
+      <p class="peq">No Classroom escolhes a turma e se é material, trabalho ou aviso. Confirma que o documento está partilhado com os alunos (ex.: "Qualquer pessoa da aevm.pt com o link").</p></div>`;
     if (sug.length) {
       h += `<h2>Sugeridos</h2><p class="peq">Vídeos públicos do YouTube, vistos no leitor oficial. A fonte aparece em cada vídeo.${navigator.onLine ? '' : ' <b>Sem internet: os vídeos sugeridos não abrem.</b>'}</p>`;
       let sec = null;
@@ -1194,21 +1233,53 @@ function ecraVideos(ecra, mod) {
   };
   desenhar();
   ecra.onclick = async e => {
-    const b = e.target.closest('[data-sug], [data-link], [data-fich], [data-apagar-link], [data-apagar-fich], #add-link');
+    if (e.target.closest('a')) return;
+    const b = e.target.closest('[data-sug], [data-link], [data-fich], [data-apagar-link], [data-apagar-fich], #add-link, [data-doc], [data-apagar-doc], #add-doc');
     if (!b) return;
-    if (b.dataset.sug != null) { const v = sug[+b.dataset.sug]; return abrirVideoYT(v.v, v.g, `${v.c} (YouTube)`, v.p); }
+    if (b.dataset.sug != null) { const v = sug[+b.dataset.sug]; return abrirVideoYT(v.v, v.g, `${v.c} (YouTube)`, v.p, mod); }
+    if (b.dataset.doc) { const d = (D.meusDocs || []).find(x => x.id === b.dataset.doc); if (d) window.open(d.url, '_blank', 'noopener'); return; }
+    if (b.dataset.apagarDoc) return confirmar('Apagar este documento da lista? (O ficheiro no Drive não é apagado.)', () => {
+      D.meusDocs = D.meusDocs.filter(x => x.id !== b.dataset.apagarDoc);
+      (D.docsApagados ||= []).push(b.dataset.apagarDoc); guardar(); desenhar();
+    });
+    if (b.id === 'add-doc') {
+      const f = abrirFolha(`<div class="forte">Juntar um documento</div>
+        <label for="dc-url">Link do documento</label><input id="dc-url" type="url" placeholder="https://docs.google.com/…" autocomplete="off">
+        <label for="dc-tit">Título</label><input id="dc-tit" type="text" placeholder="Ex.: Ficha de regras do Voleibol">
+        <label for="dc-nota">Texto para os alunos (opcional)</label><input id="dc-nota" type="text" placeholder="Ex.: Lê antes da próxima aula">
+        <label for="dc-mod">Modalidade</label><select id="dc-mod">${MOD_VIDEOS().map(m => `<option ${m === mod ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select>
+        <p class="peq">No Drive: Partilhar › Copiar link. Os links vão nas cópias de segurança; o documento continua no Drive.</p>
+        <p class="peq" id="dc-msg"></p><div class="botoes"><button id="nao">Cancelar</button><button class="prim" id="sim">Guardar</button></div>`);
+      $('#nao', f).onclick = fecharFolha;
+      $('#sim', f).onclick = () => {
+        const url = $('#dc-url', f).value.trim();
+        if (!/^https?:\/\/\S+$/i.test(url)) { $('#dc-msg', f).textContent = 'Escreve um endereço completo, começado por https://'; return; }
+        (D.meusDocs ||= []).push({ id: novoId('d'), mod: $('#dc-mod', f).value, titulo: $('#dc-tit', f).value.trim() || tipoDoc(url), nota: $('#dc-nota', f).value.trim(), url, criado: new Date().toISOString() });
+        guardar(); fecharFolha(); desenhar();
+      };
+      setTimeout(() => $('#dc-url', f)?.focus(), 50);
+      return;
+    }
     if (b.dataset.link) {
       const v = D.meusVideos.find(x => x.id === b.dataset.link); if (!v) return;
       const yt = idYouTube(v.url);
-      return yt ? abrirVideoYT(yt, v.titulo, 'O teu link (YouTube)') : window.open(v.url, '_blank', 'noopener');
+      return yt ? abrirVideoYT(yt, v.titulo, 'O teu link (YouTube)', null, mod) : window.open(v.url, '_blank', 'noopener');
     }
     if (b.dataset.fich) {
       const f = await FicheirosVideo.ler(b.dataset.fich); if (!f) return;
       libertarVideo(); urlObjetoVideo = URL.createObjectURL(f.blob);
       const fl = abrirFolha(`<div class="forte">${esc(f.titulo)}</div><video class="vid-leitor" src="${urlObjetoVideo}" controls playsinline autoplay></video>
-        <div class="botoes"><button id="vid-ecra">Ecrã inteiro</button><button id="vid-fechar">Fechar</button></div>`);
+        <div class="botoes"><button id="vid-ecra">Ecrã inteiro</button><button id="vid-enviar" hidden>Enviar…</button><button id="vid-fechar">Fechar</button></div>
+        <p class="peq">Este vídeo está só neste aparelho e não tem link, por isso não há botão do Classroom. Para o partilhar: ${navigator.canShare ? 'usa "Enviar…" e escolhe a app Classroom (ou o Drive), ou ' : ''}põe-no no Drive e junta o link em "+ Link".</p>`);
       fl.firstElementChild.classList.add('painel-video');
       const vid = $('video', fl);
+      try {
+        const fx = new File([f.blob], (f.titulo || 'video').replace(/[\\/:*?"<>|]/g, '') + '.' + ((f.tipo || 'video/mp4').split('/')[1] || 'mp4').replace('quicktime', 'mov'), { type: f.tipo || 'video/mp4' });
+        if (navigator.canShare?.({ files: [fx] })) {
+          const be = $('#vid-enviar', fl); be.hidden = false;
+          be.onclick = () => navigator.share({ files: [fx], title: f.titulo }).catch(() => {});
+        }
+      } catch { }
       $('#vid-ecra', fl).onclick = () => (vid.requestFullscreen ? vid.requestFullscreen() : vid.webkitEnterFullscreen?.());
       $('#vid-fechar', fl).onclick = () => { fecharFolha(); libertarVideo(); };
       return;
@@ -1256,7 +1327,7 @@ function ecraVideos(ecra, mod) {
     };
   };
 }
-function abrirVideoYT(id, titulo, fonte, pontos) {
+function abrirVideoYT(id, titulo, fonte, pontos, mod) {
   const url = `https://www.youtube.com/watch?v=${id}`;
   const corpo = navigator.onLine
     ? `<div class="vid-moldura"><iframe src="https://www.youtube-nocookie.com/embed/${id}?rel=0&playsinline=1&modestbranding=1" title="${esc(titulo)}" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>`
@@ -1264,7 +1335,7 @@ function abrirVideoYT(id, titulo, fonte, pontos) {
   const f = abrirFolha(`<div class="forte">${esc(titulo)}</div>${corpo}
     ${pontos ? `<p class="peq"><b>Pontos-chave:</b> ${esc(pontos)}</p>` : ''}
     <p class="peq vid-fonte">Fonte: ${esc(fonte)}</p>
-    <div class="botoes"><a class="botao" href="${url}" target="_blank" rel="noopener">Abrir no YouTube</a><button id="vid-fechar">Fechar</button></div>`);
+    <div class="botoes">${botaoClassroom(url, titulo, [mod ? `${mod}: ${titulo}` : titulo, pontos ? `Pontos-chave: ${pontos}` : '', `Fonte: ${fonte}`].filter(Boolean).join('\n'))}<a class="botao" href="${url}" target="_blank" rel="noopener">Abrir no YouTube</a><button id="vid-fechar">Fechar</button></div>`);
   f.firstElementChild.classList.add('painel-video');
   $('#vid-fechar', f).onclick = fecharFolha;
 }
