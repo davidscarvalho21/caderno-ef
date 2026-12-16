@@ -2,7 +2,7 @@
 /* Caderno EF: app de registo do professor de Educação Física.
    Os dados ficam só neste dispositivo (IndexedDB). Cópias de segurança em ficheiro JSON. */
 
-const VERSAO_APP = '0.19.4';
+const VERSAO_APP = '0.19.5';
 const DIAS_AUTO = 14; // aulas com mais de 2 semanas ficam registadas automaticamente
 const DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -270,12 +270,15 @@ const SECOES_DEF = [
   ['instalar', '📲', 'Instalar a app'],
   ['sobre', 'ℹ️', 'Sobre'],
 ];
+let registoSW = null;
 function desenharGaveta() {
   const p = $('#gaveta .gaveta-painel');
   p.innerHTML = `<div class="gaveta-topo"><img src="icon-192.png" alt="" width="40" height="40"><div><div class="forte">Caderno EF</div><div class="peq">Versão ${esc(VERSAO_APP)}</div></div>
       <button class="icone" id="fechar-gaveta" aria-label="Fechar o menu">✕</button></div>
     ${D ? SECOES_DEF.map(([k, ic, nome, href]) => `<a href="${href || (k === 'topo' ? '#/definicoes' : '#/definicoes/' + k)}" data-s="${k}" class="${k === 'topo' ? 'principal' : ''}"><span>${ic}</span>${esc(nome)}</a>`).join('')
-      : '<p class="peq" style="padding:0 16px">Importa primeiro o ficheiro de dados das turmas.</p>'}`;
+      : '<p class="peq" style="padding:0 16px">Importa primeiro o ficheiro de dados das turmas.</p>'}
+    <div class="gaveta-atualizar"><button id="procurar-versao">🔄 Procurar atualização</button><p class="peq" id="msg-versao"></p></div>`;
+  $('#procurar-versao', p).onclick = procurarAtualizacao;
   $('#fechar-gaveta', p).onclick = fecharGaveta;
 }
 function abrirGaveta() {
@@ -1546,6 +1549,9 @@ function ecraModalidade(ecra, tid, sem, mod) {
    Os meus vídeos: ligações (guardadas nos dados, vão nas cópias) ou ficheiros do aparelho
    (guardados só neste aparelho, na loja 'videos' do IndexedDB, funcionam sem internet). */
 const MOD_VIDEOS = () => [...Object.keys(VIDEOS), 'Outros'];
+// símbolo de cada modalidade (menu Vídeos e pastas do menu Docs)
+const ICONE_MOD = { Futsal: '⚽', Futebol: '⚽', Basquetebol: '🏀', Andebol: '🤾', Voleibol: '🏐', Badminton: '🏸', 'Ginástica': '🤸', Atletismo: '🏃', 'Orientação': '🧭', Outros: '🎬' };
+const iconeMod = m => ICONE_MOD[m] || (/^Dan/.test(m) ? '💃' : /Gin/.test(m) ? '🤸' : null);
 function idYouTube(url) {
   const m = String(url || '').trim().match(/(?:youtube(?:-nocookie)?\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([\w-]{11})/i);
   return m ? m[1] : null;
@@ -1615,7 +1621,7 @@ function ecraVideos(ecra, mod) {
     let h = `<p class="peq">Vídeos dos gestos técnicos para mostrar aos alunos. Os sugeridos são do YouTube e precisam de internet. Os teus vídeos guardados no aparelho funcionam sem internet. Em cada modalidade podes também guardar links de documentos (Drive, Docs, PDF…). Vídeos e documentos com link podem ser partilhados no Google Classroom.</p>`;
     h += MOD_VIDEOS().map(m => {
       const n = (VIDEOS[m] || []).length, nm = meus.filter(v => v.mod === m).length, nd = docs.filter(d => d.mod === m).length;
-      return `<a class="cartao linha" href="#/videos/${encodeURIComponent(m)}"><div class="cresce"><div class="forte">${esc(m)}</div>
+      return `<a class="cartao linha" href="#/videos/${encodeURIComponent(m)}"><span class="mod-icone" aria-hidden="true">${iconeMod(m) || '🎬'}</span><div class="cresce"><div class="forte">${esc(m)}</div>
         <div class="peq"><span class="vid-n">${n ? `${n} vídeos sugeridos` : 'Sem sugestões'}${nm ? ` · ${nm} teus` : ''}</span>${nd ? ` · ${nd} ${nd === 1 ? 'documento' : 'documentos'}` : ''}</div></div><span class="peq">›</span></a>`;
     }).join('');
     ecra.innerHTML = h;
@@ -1631,7 +1637,7 @@ function ecraVideos(ecra, mod) {
     }).catch(() => {});
     return;
   }
-  definirTopo(`Vídeos e docs · ${mod}`, true);
+  definirTopo(`${iconeMod(mod) ? iconeMod(mod) + ' ' : ''}${mod}`, true);
   const sug = VIDEOS[mod] || [];
   const desenhar = async () => {
     let ficheiros = [];
@@ -2150,7 +2156,7 @@ function ecraDocs(ecra, pasta) {
     const pastas = [...pastasUsadas].sort((a, b) => ((ordem.indexOf(a) + 1 || 999) - (ordem.indexOf(b) + 1 || 999)) || a.localeCompare(b, 'pt'));
     let h = '<h2>Pastas</h2>' + pastas.map(p => {
       const l = itens.filter(i => i.pasta === p), nf = l.filter(i => i.k === 'f').length, nl = l.length - nf;
-      return `<a class="cartao linha" href="#/docs/${encodeURIComponent(p)}"><span class="doc-pasta">📁</span><div class="cresce"><div class="forte">${esc(p)}</div>
+      return `<a class="cartao linha" href="#/docs/${encodeURIComponent(p)}"><span class="doc-pasta">${iconeMod(p) || '📁'}</span><div class="cresce"><div class="forte">${esc(p)}</div>
         <div class="peq">${[nf ? `${nf} ${nf === 1 ? 'ficheiro' : 'ficheiros'}` : '', nl ? `${nl} ${nl === 1 ? 'link' : 'links'}` : ''].filter(Boolean).join(' · ')}</div></div><span class="peq">›</span></a>`;
     }).join('');
     h += `<h2>Recentes</h2><div class="cartao">${itens.slice(0, 5).map(i => linhaHtml(i, true)).join('')}</div>`;
@@ -2347,10 +2353,30 @@ async function ligarAtualizacoes() {
   const tinhaControlador = !!navigator.serviceWorker.controller;
   let reg;
   try { reg = await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }); } catch (e) { console.error(e); return; }
+  registoSW = reg;
   const procurar = () => reg.update().catch(() => {});
   document.addEventListener('visibilitychange', () => { if (!document.hidden) procurar(); });
   setInterval(procurar, 30 * 60 * 1000);
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (tinhaControlador) avisoNovaVersao(); });
+}
+/* Botão do menu lateral: vai ao servidor ver se há versão nova (sem depender da cache do iPhone)
+   e, se houver, instala-a e recarrega a app. */
+async function procurarAtualizacao() {
+  const msg = $('#msg-versao'), b = $('#procurar-versao'); if (!msg) return;
+  b.disabled = true; msg.textContent = 'A procurar…';
+  try {
+    const txt = await (await fetch('app.js?v=' + Date.now(), { cache: 'no-store' })).text();
+    const nova = (txt.match(/VERSAO_APP = '([^']+)'/) || [])[1];
+    if (!nova || nova === VERSAO_APP) { msg.textContent = `Já tens a versão mais recente (${VERSAO_APP}).`; b.disabled = false; return; }
+    msg.textContent = `A instalar a versão ${nova}…`;
+    try { await BD.escrever(D); } catch (e) { console.error(e); }
+    if (registoSW) { try { await registoSW.update(); } catch { } }
+    // se o service worker ainda não trouxe a versão nova, limpa a cache da app e recarrega do servidor
+    setTimeout(async () => {
+      try { for (const k of await caches.keys()) await caches.delete(k); } catch { }
+      location.reload();
+    }, 2500);
+  } catch (e) { msg.textContent = 'Sem ligação à internet: não foi possível procurar.'; b.disabled = false; }
 }
 function avisoNovaVersao() {
   if ($('#nova-versao')) return;

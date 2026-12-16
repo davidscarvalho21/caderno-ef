@@ -1,4 +1,4 @@
-const CACHE = 'caderno-ef-v27';
+const CACHE = 'caderno-ef-v28';
 const FILES = ['./', './index.html', './app.js', './dados-fixos.js', './xlsx.full.min.js', './style.css', './manifest.webmanifest', './icon-192.png', './icon-512.png', './pdfjs/pdf.min.mjs', './pdfjs/pdf.worker.min.mjs'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
@@ -50,6 +50,8 @@ self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
   // vídeos e miniaturas do YouTube (outros domínios) passam direto, sem cache
   if (u.origin !== self.location.origin) return;
+  // pedidos sem cache (botão "Procurar atualização") vão sempre ao servidor
+  if (e.request.cache === 'no-store') return;
   e.respondWith(
     caches.match(e.request, {ignoreSearch: true}).then(hit => hit || fetch(e.request).then(res => {
       const copy = res.clone();
