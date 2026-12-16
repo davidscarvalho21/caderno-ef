@@ -2,7 +2,7 @@
 /* Caderno EF: app de registo do professor de Educação Física.
    Os dados ficam só neste dispositivo (IndexedDB). Cópias de segurança em ficheiro JSON. */
 
-const VERSAO_APP = '0.10.0';
+const VERSAO_APP = '0.11.0';
 const DIAS_AUTO = 14; // aulas com mais de 2 semanas ficam registadas automaticamente
 const DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -226,6 +226,72 @@ function encaminhar() {
 }
 window.addEventListener('hashchange', encaminhar);
 
+/* ---------- deslizar o dedo para mudar de menu ----------
+   Dentro de um ecrã com separadores (turma, FITescola, Avaliação), passa ao separador ao lado.
+   Nos outros ecrãs, passa ao menu de baixo ao lado (Hoje, Turmas, Testes, Definições).
+   Ignora gestos que começam em campos de escrita, em zonas com deslocação horizontal própria
+   (tabelas largas, barra de separadores), junto às margens (gesto "voltar" do iPhone) ou com a folha aberta. */
+function destinoDeslizar(dir) {
+  const sep = [...document.querySelectorAll('#ecra .separadores a')];
+  const iSep = sep.findIndex(a => a.classList.contains('ativo'));
+  // fora dos separadores, só nos ecrãs principais (não numa aula, aluno ou modalidade abertos)
+  if (iSep < 0 && !['', 'dia', 'turmas', 'testes', 'definicoes'].includes(location.hash.replace(/^#\/?/, '').split('/')[0])) return null;
+  const lista = iSep >= 0 ? sep : [...document.querySelectorAll('#menu a')];
+  const i = iSep >= 0 ? iSep : lista.findIndex(a => a.classList.contains('ativo'));
+  if (i < 0) return null;
+  const alvo = lista[i + dir];
+  return alvo ? alvo.getAttribute('href') : null;
+}
+function rolaNaHorizontal(el, dx) {
+  for (; el && el !== document.body; el = el.parentElement) {
+    if (el.scrollWidth <= el.clientWidth + 1) continue;
+    const ox = getComputedStyle(el).overflowX;
+    if (ox !== 'auto' && ox !== 'scroll') continue;
+    if (dx < 0 ? el.scrollLeft + el.clientWidth < el.scrollWidth - 1 : el.scrollLeft > 0) return true;
+  }
+  return false;
+}
+(() => {
+  const ecra = $('#ecra'); const MARGEM = 24, MINIMO = 70;
+  let ini = null, horizontal = null;
+  const repor = () => { ecra.style.transition = 'transform .18s ease, opacity .18s ease'; ecra.style.transform = ''; ecra.style.opacity = ''; };
+  document.addEventListener('touchstart', e => {
+    ini = null; horizontal = null;
+    if (!D || !D.config.deslizar || e.touches.length !== 1 || !$('#folha').hidden) return;
+    const t = e.touches[0];
+    if (t.clientX < MARGEM || t.clientX > innerWidth - MARGEM) return;
+    if (e.target.closest('input, textarea, select, [contenteditable], #folha, #nova-versao')) return;
+    ini = { x: t.clientX, y: t.clientY, alvo: e.target, ms: Date.now() };
+  }, { passive: true });
+  document.addEventListener('touchmove', e => {
+    if (!ini) return;
+    const t = e.touches[0]; const dx = t.clientX - ini.x, dy = t.clientY - ini.y;
+    if (horizontal === null) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      horizontal = Math.abs(dx) > Math.abs(dy) * 1.5 && !rolaNaHorizontal(ini.alvo, dx) && !!destinoDeslizar(dx < 0 ? 1 : -1);
+      if (!horizontal) { ini = null; return; }
+    }
+    ecra.style.transition = 'none';
+    ecra.style.transform = `translateX(${dx * 0.35}px)`;
+    ecra.style.opacity = String(1 - Math.min(Math.abs(dx) / 600, 0.35));
+  }, { passive: true });
+  const fim = e => {
+    if (!ini || !horizontal) { ini = null; return; }
+    const t = e.changedTouches[0]; const dx = t.clientX - ini.x, dy = t.clientY - ini.y;
+    const rapido = Date.now() - ini.ms < 300 && Math.abs(dx) > 40;
+    ini = null;
+    const destino = (Math.abs(dx) >= MINIMO || rapido) && Math.abs(dx) > Math.abs(dy) ? destinoDeslizar(dx < 0 ? 1 : -1) : null;
+    if (!destino) return repor();
+    ecra.style.transition = 'none'; ecra.style.transform = ''; ecra.style.opacity = '';
+    location.replace(destino);
+    ecra.classList.remove('entra-dir', 'entra-esq'); void ecra.offsetWidth;
+    ecra.classList.add(dx < 0 ? 'entra-dir' : 'entra-esq');
+  };
+  document.addEventListener('touchend', fim);
+  document.addEventListener('touchcancel', () => { if (ini && horizontal) repor(); ini = null; });
+  ecra.addEventListener('animationend', () => ecra.classList.remove('entra-dir', 'entra-esq'));
+})();
+
 /* ---------- ecrã: boas-vindas ---------- */
 function ecraBoasVindas() {
   return `<div class="cartao">
@@ -258,7 +324,7 @@ function ligarImportacao() {
   });
 }
 function normalizar(x) {
-  x.config = Object.assign({ afericao: '2026-10-01', ultimaCopia: null, presencaAuto: true, registoExcecao: true }, x.config || {});
+  x.config = Object.assign({ afericao: '2026-10-01', ultimaCopia: null, presencaAuto: true, registoExcecao: true, deslizar: true }, x.config || {});
   for (const t of x.turmas) {
     t.aval ||= {}; t.aval['1'] ||= {}; t.aval['2'] ||= {};
     for (const k of ['1', '2']) { const v = t.aval[k]; v.mod ||= {}; v.emp ||= {}; v.conh ||= {}; v.final ||= {}; }
@@ -796,7 +862,10 @@ function ecraDefinicoes(ecra) {
       <p class="peq">Passadas 2 semanas, os alunos sem registo ficam como presentes e a aula deixa de aparecer como por registar. Podes corrigir depois na aula. Aulas com falta do professor não são alteradas.</p>
       <label style="display:flex;gap:10px;align-items:center;color:var(--texto)"><input type="checkbox" id="reg-excecao" style="width:auto" ${D.config.registoExcecao ? 'checked' : ''}>
       Registo por exceção (marcar só faltas e dispensas)</label>
-      <p class="peq">Na aula, todos contam como presentes e só tocas em quem faltou (F), tem falta justificada (FJ) ou está dispensado (D). Tocar outra vez volta a presente. Desliga para usar os quatro botões P, F, FJ e D.</p></div>
+      <p class="peq">Na aula, todos contam como presentes e só tocas em quem faltou (F), tem falta justificada (FJ) ou está dispensado (D). Tocar outra vez volta a presente. Desliga para usar os quatro botões P, F, FJ e D.</p>
+      <label style="display:flex;gap:10px;align-items:center;color:var(--texto)"><input type="checkbox" id="deslizar" style="width:auto" ${D.config.deslizar ? 'checked' : ''}>
+      Mudar de menu a deslizar o dedo</label>
+      <p class="peq">Desliza para a esquerda ou para a direita para passar ao menu seguinte ou anterior. Dentro de uma turma, passa entre Aulas, Alunos, Horário, FITescola e Avaliação. Tabelas largas e campos de escrita não são afetados.</p></div>
     <h2>Avaliação</h2>
     <div class="cartao"><label for="afericao">Data de aferição da idade (FITescola)</label><input type="date" id="afericao" value="${esc(D.config.afericao)}"></div>
     <h2>Instalar</h2>
@@ -863,6 +932,7 @@ function ecraDefinicoes(ecra) {
   })();
   ecra.querySelectorAll('[data-exp]').forEach(b => b.onclick = async () => { b.disabled = true; try { await exportarExcel(turma(b.dataset.exp)); } catch (e) { $('#msg').textContent = 'Erro: ' + e.message; } b.disabled = false; });
   $('#reg-excecao').onchange = e => { D.config.registoExcecao = e.target.checked; guardar(); };
+  $('#deslizar').onchange = e => { D.config.deslizar = e.target.checked; guardar(); };
   $('#pres-auto').onchange = e => { D.config.presencaAuto = e.target.checked; if (e.target.checked) preencherAulasPassadas(); guardar(); };
   $('#afericao').onchange = e => { if (e.target.value) { D.config.afericao = e.target.value; guardar(); } };
   $('#instalar').onclick = async () => { if (pedidoInstalacao) { pedidoInstalacao.prompt(); pedidoInstalacao = null; } };

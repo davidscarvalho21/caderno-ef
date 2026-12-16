@@ -28,6 +28,12 @@ body { margin: 0; padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
 #estado-gravacao { font-size: .75rem; opacity: .85; }
 .icone { background: none; border: 0; color: inherit; font-size: 1.8rem; line-height: 1; padding: 0 6px; cursor: pointer; }
 main { max-width: 900px; margin: 0 auto; padding: 12px; }
+body { overflow-x: hidden; }
+#ecra.entra-dir { animation: entra-dir .2s ease-out; }
+#ecra.entra-esq { animation: entra-esq .2s ease-out; }
+@keyframes entra-dir { from { transform: translateX(40px); opacity: .4; } to { transform: none; opacity: 1; } }
+@keyframes entra-esq { from { transform: translateX(-40px); opacity: .4; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { #ecra.entra-dir, #ecra.entra-esq { animation: none; } }
 #menu {
   position: fixed; bottom: 0; left: 0; right: 0; z-index: 5;
   display: flex; background: #fff; border-top: 1px solid var(--linha);
