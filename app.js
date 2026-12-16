@@ -2,7 +2,7 @@
 /* Caderno EF: app de registo do professor de Educação Física.
    Os dados ficam só neste dispositivo (IndexedDB). Cópias de segurança em ficheiro JSON. */
 
-const VERSAO_APP = '0.17.0';
+const VERSAO_APP = '0.17.1';
 const DIAS_AUTO = 14; // aulas com mais de 2 semanas ficam registadas automaticamente
 const DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -388,6 +388,16 @@ function normalizar(x) {
   for (const id of [ano0, ...x.turmas.map(t => t.ano).filter(Boolean), x.config.anoAtivo].filter(Boolean))
     if (!x.anos[id]) x.anos[id] = anoPadrao(id, x.config.afericao);
   if (!x.anos[x.config.anoAtivo]) x.config.anoAtivo = ano0;
+  // correção única (v0.17.1): no 2026/27 as aulas do 9.º ano acabam a 4 de junho; saem as aulas seguintes sem registos
+  if (!x.config.fim9corrigido) {
+    x.config.fim9corrigido = true; x.mt ||= {};
+    for (const t of x.turmas) {
+      if ((t.ano || ano0) !== ANO_INICIAL.id || !/^\s*9/.test(t.nome)) continue;
+      const sai = (t.aulas || []).filter(a => a.data > ANO_INICIAL.fim9 && !Object.values(t.presencas?.[a.data] || {}).some(r => r.e || r.oc || r.nota)).map(a => a.data);
+      t.aulas = t.aulas.filter(a => !sai.includes(a.data));
+      for (const d of sai) { delete t.presencas?.[d]; x.mt[`a|${t.id}|${d}`] = Date.now(); }
+    }
+  }
   for (const t of x.turmas) {
     t.ano ||= ano0; t.arquivada = !!t.arquivada;
     t.aval ||= {}; t.aval['1'] ||= {}; t.aval['2'] ||= {};
