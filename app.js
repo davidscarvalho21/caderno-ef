@@ -1989,7 +1989,10 @@ async function abrirVisor(f) {
     }
   } catch (err) {
     console.error(err);
-    cont.innerHTML = `<p class="peq" style="padding:16px">Não foi possível mostrar este documento (${esc(err.message)}).${podeEnviar ? ' Toca em "Enviar…" para o abrir no Word ou noutra app.' : ''}</p>`;
+    const perdido = /NotReadable|NotFound|can ?not be found|could not be read/i.test(`${err.name} ${err.message}`);
+    cont.innerHTML = perdido
+      ? `<p class="peq" style="padding:16px"><b>O iPhone já não deixa ler este ficheiro</b> (ficou guardado só como referência a uma cópia temporária, que o sistema apagou). Apaga-o em Docs (⋯ › Apagar) e volta a carregá-lo: a partir da versão 0.19.4 fica guardado o conteúdo e isto deixa de acontecer.</p>`
+      : `<p class="peq" style="padding:16px">Não foi possível mostrar este documento (${esc(err.message)}).${podeEnviar ? ' Toca em "Enviar…" para o abrir no Word ou noutra app.' : ''}</p>`;
   }
 }
 async function abrirDocFicheiro(id) {
