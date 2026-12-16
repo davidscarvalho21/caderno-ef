@@ -2,7 +2,7 @@
 /* Caderno EF: app de registo do professor de Educação Física.
    Os dados ficam só neste dispositivo (IndexedDB). Cópias de segurança em ficheiro JSON. */
 
-const VERSAO_APP = '0.19';
+const VERSAO_APP = '0.19.1';
 const DIAS_AUTO = 14; // aulas com mais de 2 semanas ficam registadas automaticamente
 const DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -604,7 +604,7 @@ function ecraHoje(ecra, dia) {
     <a class="botao" href="#/dia/${somaDias(dia, -1)}">‹</a>
     <input type="date" id="escolher-dia" value="${dia}" class="cresce">
     <a class="botao" href="#/dia/${somaDias(dia, 1)}">›</a></div>`;
-  h += `<h2>${esc(dataLonga(dia))}</h2>`;
+  h += `<h2 class="dia-titulo">${esc(dataLonga(dia))}</h2>`;
   const dias = D.config.ultimaCopia ? Math.floor((Date.now() - new Date(D.config.ultimaCopia)) / 864e5) : null;
   if (dias == null || dias >= 7) h += `<a class="cartao" href="#/definicoes"><span class="etiqueta aviso">Cópia de segurança</span> <span class="peq">${dias == null ? 'Ainda não fizeste nenhuma cópia.' : `Última cópia há ${dias} dias.`} Toca para exportar.</span></a>`;
   if (!lista.length) {

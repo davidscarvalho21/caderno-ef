@@ -24,7 +24,16 @@ body { margin: 0; padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
   padding: calc(10px + env(safe-area-inset-top)) 14px 10px;
   background: var(--verde); color: #fff;
 }
-#topo h1 { font-size: 1.1rem; margin: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#topo { min-height: calc(52px + env(safe-area-inset-top)); }
+/* título centrado no topo, independentemente dos botões à esquerda (☰, ‹) e do estado à direita */
+#topo h1 { font-size: 1.1rem; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  position: absolute; left: 0; right: 0; top: env(safe-area-inset-top); bottom: 0; padding: 0 92px;
+  display: flex; align-items: center; justify-content: center; pointer-events: none; }
+#estado-gravacao { margin-left: auto; }
+/* dia no ecrã Hoje centrado */
+#escolher-dia { text-align: center; }
+#escolher-dia::-webkit-date-and-time-value { text-align: center; }
+h2.dia-titulo { text-align: center; }
 #estado-gravacao { font-size: .75rem; opacity: .85; }
 .icone { background: none; border: 0; color: inherit; font-size: 1.8rem; line-height: 1; padding: 0 6px; cursor: pointer; }
 main { max-width: 900px; margin: 0 auto; padding: 12px; }
