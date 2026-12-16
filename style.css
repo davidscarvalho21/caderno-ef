@@ -177,3 +177,28 @@ details.arquivadas { margin-top: 16px; }
 details.arquivadas summary { cursor: pointer; font-weight: 600; padding: 8px 0; color: var(--suave); }
 details.arquivadas .cartao { opacity: .8; }
 .aviso-arq { border-left: 4px solid var(--fj); }
+/* calendário da semana (Hoje) */
+.semana { margin-top: 14px; }
+.sem-topo { margin-bottom: 8px; }
+.sem-topo .botao { padding: 4px 12px; }
+.sem-grelha { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+.sem-dia { min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 4px; border-radius: 8px; background: var(--fundo); }
+.sem-dia.hoje { background: var(--verde-claro); }
+.sem-dia.escolhido { outline: 2px solid var(--verde); outline-offset: -2px; }
+.sem-dia.livre { background: repeating-linear-gradient(135deg, var(--fundo) 0 6px, #e9edf1 6px 12px); }
+.sem-cab { display: flex; flex-direction: column; align-items: center; text-decoration: none; color: var(--suave); font-size: .72rem; padding: 2px 0; }
+.sem-cab b { font-size: 1.05rem; color: var(--texto); }
+.sem-dia.hoje .sem-cab b { color: var(--verde); }
+.sem-aula { display: flex; flex-direction: column; min-width: 0; padding: 4px 5px; border-radius: 6px; background: #fff; border-left: 4px solid var(--linha); text-decoration: none; color: var(--texto); line-height: 1.15; }
+.sem-aula span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sem-hora { font-size: .7rem; color: var(--suave); }
+.sem-turma { font-weight: 700; font-size: .82rem; }
+.sem-disc { font-size: .68rem; color: var(--suave); }
+.sem-aula.ok, .sem-legenda i.ok { border-left-color: var(--p); }
+.sem-aula.parc, .sem-legenda i.parc { border-left-color: var(--fj); }
+.sem-aula.falta, .sem-legenda i.falta { border-left-color: var(--suave); }
+.sem-aula.fp, .sem-legenda i.fp { border-left-color: var(--f); }
+.sem-aula.fp .sem-turma { text-decoration: line-through; }
+.sem-motivo { font-size: .7rem; color: var(--suave); text-align: center; padding: 6px 2px; overflow-wrap: anywhere; hyphens: auto; }
+.sem-legenda { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 8px; align-items: center; }
+.sem-legenda i { display: inline-block; width: 0; height: 12px; border-left: 4px solid var(--linha); margin-right: -6px; }
