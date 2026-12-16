@@ -2,7 +2,7 @@
 /* Caderno EF: app de registo do professor de Educação Física.
    Os dados ficam só neste dispositivo (IndexedDB). Cópias de segurança em ficheiro JSON. */
 
-const VERSAO_APP = '0.17.1';
+const VERSAO_APP = '0.18';
 const DIAS_AUTO = 14; // aulas com mais de 2 semanas ficam registadas automaticamente
 const DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -501,6 +501,40 @@ function proximoDiaComAulas(dia) {
   for (let i = 1; i < 120; i++) { const d = somaDias(dia, i); if (aulasDoDia(d).length) return d; }
   return null;
 }
+/* Calendário da semana (segunda a sexta) no ecrã Hoje: a semana do dia escolhido (ao fim de semana, a seguinte).
+   Tocar no dia mostra esse dia; tocar numa aula abre-a. Dias sem aulas mostram o motivo (feriado, interrupção).
+   A grelha cabe sempre na largura do ecrã, por isso o gesto de deslizar entre menus continua a funcionar. */
+function motivoSemAulas(dia) {
+  const a = anoDaData(dia) || D.anos[D.config.anoAtivo];
+  const p = (a?.semAulas || []).find(([i, f]) => dia >= i && dia <= f);
+  if (p) return p[2] || 'Sem aulas';
+  if (a && (dia < a.inicio || dia > a.fim)) return 'Fora do ano letivo';
+  return '';
+}
+function calendarioSemana(dia) {
+  const wd = data(dia).getDay();
+  const seg = somaDias(dia, wd === 6 ? 2 : wd === 0 ? 1 : 1 - wd), sex = somaDias(seg, 4), hoje = hojeISO();
+  const titulo = data(seg).getMonth() === data(sex).getMonth() ? `${data(seg).getDate()} a ${dataCurta(sex)}` : `${dataCurta(seg)} a ${dataCurta(sex)}`;
+  let h = `<section class="semana cartao"><div class="linha sem-topo">
+    <a class="botao" href="#/dia/${somaDias(seg, -7)}" aria-label="Semana anterior">‹</a>
+    <div class="cresce forte">Semana de ${esc(titulo)}</div>
+    <a class="botao" href="#/dia/${somaDias(seg, 7)}" aria-label="Semana seguinte">›</a></div><div class="sem-grelha">`;
+  for (let i = 0; i < 5; i++) {
+    const d = somaDias(seg, i), lista = aulasDoDia(d);
+    const motivo = lista.length ? '' : motivoSemAulas(d);
+    h += `<div class="sem-dia${d === hoje ? ' hoje' : ''}${d === dia ? ' escolhido' : ''}${motivo ? ' livre' : ''}">
+      <a class="sem-cab" href="#/dia/${d}"><span>${DIAS[data(d).getDay()].slice(0, 3)}</span><b>${data(d).getDate()}</b></a>`;
+    for (const { t, a, slot } of lista) {
+      const n = aulaRegistada(t, a.data), tot = alunosAtivos(t).length;
+      const est = a.faltaProf ? 'fp' : n ? (n >= tot ? 'ok' : 'parc') : (d < hoje ? 'falta' : '');
+      h += `<a class="sem-aula ${est}" href="#/aula/${t.id}/${a.data}" title="${esc(`${t.nome} · ${t.disciplina}${slot?.sala ? ' · ' + slot.sala : ''}`)}">
+        <span class="sem-hora">${esc(slot?.inicio || '')}</span><span class="sem-turma">${esc(t.nome)}</span>${sigla(t) !== 'EF' ? `<span class="sem-disc">${esc(sigla(t))}</span>` : ''}</a>`;
+    }
+    if (!lista.length) h += `<div class="sem-motivo">${esc(motivo || 'Sem aulas')}</div>`;
+    h += '</div>';
+  }
+  return h + `</div><div class="sem-legenda peq"><i class="ok"></i>registada <i class="parc"></i>incompleta <i class="falta"></i>por registar <i class="fp"></i>falta do prof.</div></section>`;
+}
 function ecraHoje(ecra, dia) {
   definirTopo(dia === hojeISO() ? 'Hoje' : dataLonga(dia), false);
   const lista = aulasDoDia(dia);
@@ -524,6 +558,7 @@ function ecraHoje(ecra, dia) {
       ${a.faltaProf ? '<span class="etiqueta mau">falta do prof.</span>' : n ? (n >= tot ? '<span class="etiqueta bom">registada</span>' : `<span class="etiqueta aviso">${n}/${tot}</span>`) : '<span class="etiqueta">por registar</span>'}
     </div></a>`;
   }
+  h += calendarioSemana(dia);
   ecra.innerHTML = h;
   $('#escolher-dia').addEventListener('change', e => { if (e.target.value) location.hash = '#/dia/' + e.target.value; });
 }
