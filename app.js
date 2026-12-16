@@ -2,7 +2,7 @@
 /* Caderno EF: app de registo do professor de Educação Física.
    Os dados ficam só neste dispositivo (IndexedDB). Cópias de segurança em ficheiro JSON. */
 
-const VERSAO_APP = '0.19.1';
+const VERSAO_APP = '0.19.2';
 const DIAS_AUTO = 14; // aulas com mais de 2 semanas ficam registadas automaticamente
 const DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -1572,6 +1572,7 @@ const iconeClassroom = (url, titulo, texto) =>
 /* No telemóvel o link classroom.google.com abre a app do Classroom, que ignora o link partilhado.
    Por isso, em ecrãs táteis com folha de partilha, enviamos o link pela folha de partilha do sistema
    (escolher "Classroom"); no computador abre o diálogo oficial no browser. */
+const ehIOS = () => /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const ehTelemovel = () => !!navigator.share && matchMedia('(pointer: coarse)').matches;
 document.addEventListener('click', e => {
   const a = e.target.closest('a.btn-classroom'); if (!a) return;
@@ -1858,6 +1859,60 @@ function ligarCampoPasta(f, pref) {
   s.onchange = () => { n.hidden = s.value !== '__nova'; if (!n.hidden) n.focus(); };
   return () => s.value === '__nova' ? (n.value.trim() || 'Geral') : s.value;
 }
+/* Visualizador dentro da app para Word (.docx), Excel (.xlsx/.xls/.ods/.csv) e texto.
+   No iPhone, a app instalada não consegue abrir ficheiros numa janela nova nem descarregá-los,
+   por isso estes documentos são mostrados aqui (só o texto e as tabelas, sem a formatação toda). */
+const ehDocx = f => /wordprocessingml/.test(f.tipo || '') || /\.docx$/i.test(f.nome || '');
+const ehFolha = f => /sheet|excel|ms-excel|opendocument\.spreadsheet/.test(f.tipo || '') || /\.(xlsx|xlsm|xls|ods)$/i.test(f.nome || '');
+const ehTexto = f => /^text\//.test(f.tipo || '') || /\.(txt|csv)$/i.test(f.nome || '');
+const podeVerNaApp = f => ehDocx(f) || ehFolha(f) || ehTexto(f);
+function docxParaHtml(xml) {
+  const doc = new DOMParser().parseFromString(xml, 'application/xml');
+  const filhos = (el, nome) => [...el.childNodes].filter(n => n.localName === nome);
+  const attr = (el, nome) => el?.getAttributeNS?.('http://schemas.openxmlformats.org/wordprocessingml/2006/main', nome) ?? el?.getAttribute?.('w:' + nome);
+  const ligado = el => el && !['0', 'false', 'none'].includes(attr(el, 'val') || '');
+  const run = r => {
+    const pr = filhos(r, 'rPr')[0];
+    let t = '';
+    for (const n of r.childNodes) {
+      if (n.localName === 't') t += esc(n.textContent);
+      else if (n.localName === 'tab') t += ' ';
+      else if (n.localName === 'br' || n.localName === 'cr') t += '<br>';
+    }
+    if (!t) return '';
+    if (pr && ligado(filhos(pr, 'b')[0])) t = `<b>${t}</b>`;
+    if (pr && ligado(filhos(pr, 'i')[0])) t = `<i>${t}</i>`;
+    if (pr && ligado(filhos(pr, 'u')[0])) t = `<u>${t}</u>`;
+    return t;
+  };
+  const runs = el => [...el.childNodes].map(n => n.localName === 'r' ? run(n) : ['hyperlink', 'ins', 'smartTag', 'sdt', 'sdtContent', 'fldSimple'].includes(n.localName) ? runs(n) : '').join('');
+  const par = p => {
+    const est = attr(filhos(filhos(p, 'pPr')[0] || p, 'pStyle')[0], 'val') || '';
+    const h = runs(p);
+    if (/^(Heading|Ttulo|Title|Titulo)/i.test(est)) return `<h3>${h}</h3>`;
+    return `<p>${h || '&nbsp;'}</p>`;
+  };
+  const tabela = tb => `<div class="doc-tabela"><table>${filhos(tb, 'tr').map(tr => `<tr>${filhos(tr, 'tc').map(tc => {
+    const pr = filhos(tc, 'tcPr')[0], span = +attr(filhos(pr || tc, 'gridSpan')[0], 'val') || 1;
+    return `<td${span > 1 ? ` colspan="${span}"` : ''}>${bloco(tc)}</td>`;
+  }).join('')}</tr>`).join('')}</table></div>`;
+  const bloco = el => [...el.childNodes].map(n => n.localName === 'p' ? par(n) : n.localName === 'tbl' ? tabela(n) : n.localName === 'sdt' ? bloco(filhos(n, 'sdtContent')[0] || n) : '').join('');
+  const corpo = doc.getElementsByTagNameNS('*', 'body')[0];
+  return corpo ? bloco(corpo) : '';
+}
+async function htmlDoFicheiro(f) {
+  if (ehTexto(f) && !/\.csv$/i.test(f.nome || '')) return `<pre>${esc(await f.blob.text())}</pre>`;
+  await carregarXLSX();
+  const dados = new Uint8Array(await f.blob.arrayBuffer());
+  if (ehDocx(f)) {
+    const zip = XLSX.CFB.read(dados, { type: 'array' });
+    const e = XLSX.CFB.find(zip, '/word/document.xml');
+    if (!e) throw new Error('não encontrei o texto do documento');
+    return docxParaHtml(new TextDecoder().decode(e.content));
+  }
+  const wb = XLSX.read(dados, { type: 'array' });
+  return wb.SheetNames.map(n => `${wb.SheetNames.length > 1 ? `<h3>${esc(n)}</h3>` : ''}<div class="doc-tabela">${XLSX.utils.sheet_to_html(wb.Sheets[n], { header: '', footer: '' })}</div>`).join('');
+}
 let urlObjetoDoc = null;
 function libertarDoc() { if (urlObjetoDoc) { URL.revokeObjectURL(urlObjetoDoc); urlObjetoDoc = null; } }
 async function abrirDocFicheiro(id) {
@@ -1866,15 +1921,18 @@ async function abrirDocFicheiro(id) {
   const tipo = f.tipo || '', ehPdf = /pdf/.test(tipo) || /\.pdf$/i.test(f.nome || '');
   const prev = /^image\//.test(tipo) ? `<img class="doc-prev" src="${urlObjetoDoc}" alt="${esc(f.titulo)}">`
     : /^video\//.test(tipo) ? `<video class="vid-leitor" src="${urlObjetoDoc}" controls playsinline></video>`
-    : ehPdf ? `<iframe class="doc-pdf" src="${urlObjetoDoc}" title="${esc(f.titulo)}"></iframe>` : '';
+    : ehPdf ? `<iframe class="doc-pdf" src="${urlObjetoDoc}" title="${esc(f.titulo)}"></iframe>`
+    : podeVerNaApp(f) ? '<div class="doc-html" id="dc-html"><p class="peq">A abrir…</p></div>' : '';
   const fx = ficheiroDe(f);
   let podeEnviar = false; try { podeEnviar = !!navigator.canShare?.({ files: [fx] }); } catch { }
   const fl = abrirFolha(`<div class="forte">${esc(f.titulo)}</div><div class="peq">${esc(f.nome || '')} · ${tamanho(f.tam || 0)} · pasta ${esc(pastaDe(f))}</div>${prev}
-    ${prev ? '' : `<p class="peq">Este tipo de ficheiro não se pré-visualiza aqui. ${podeEnviar ? 'Usa "Enviar…" para o abrir noutra app (Word, Excel, Drive…).' : 'Usa "Abrir" ou "Descarregar".'}</p>`}
-    <div class="botoes">${podeEnviar ? '<button class="prim" id="dc-enviar">Enviar…</button>' : ''}<a class="botao ${podeEnviar ? '' : 'prim'}" href="${urlObjetoDoc}" target="_blank" rel="noopener">Abrir</a>
+    ${prev ? '' : `<p class="peq">Este tipo de ficheiro não se mostra dentro da app. ${podeEnviar ? 'Toca em "Abrir noutra app…" e escolhe, por exemplo, Word, PowerPoint, Drive ou "Guardar em Ficheiros".' : 'Usa "Abrir" ou "Descarregar".'}</p>`}
+    <div class="botoes">${podeEnviar ? `<button class="${prev ? '' : 'prim'}" id="dc-enviar">${prev ? 'Enviar…' : 'Abrir noutra app…'}</button>` : ''}<a class="botao ${podeEnviar ? '' : 'prim'}" href="${urlObjetoDoc}" target="_blank" rel="noopener" ${ehIOS() && podeEnviar ? 'hidden' : ''}>Abrir</a>
       <button id="dc-desc">Descarregar</button><button id="dc-fechar">Fechar</button></div>
     ${podeEnviar ? '<p class="peq">"Enviar…" abre a folha de partilha: Classroom, Gmail, Drive, Guardar em Ficheiros, ou abrir noutra app.</p>' : ''}`);
   if (prev) fl.firstElementChild.classList.add('painel-video');
+  if (podeVerNaApp(f)) htmlDoFicheiro(f).then(h => { const el = $('#dc-html', fl); if (el) el.innerHTML = h || '<p class="peq">O documento parece vazio.</p>'; })
+    .catch(err => { const el = $('#dc-html', fl); if (el) el.innerHTML = `<p class="peq">Não foi possível mostrar o documento aqui (${esc(err.message)}). ${podeEnviar ? 'Usa "Enviar…" para o abrir no Word ou noutra app.' : ''}</p>`; });
   const be = $('#dc-enviar', fl); if (be) be.onclick = () => navigator.share({ files: [fx], title: f.titulo }).catch(() => {});
   $('#dc-desc', fl).onclick = () => descarregar(f.blob, fx.name);
   $('#dc-fechar', fl).onclick = () => { fecharFolha(); libertarDoc(); };
