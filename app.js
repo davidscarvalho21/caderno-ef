@@ -2,7 +2,7 @@
 /* Caderno EF: app de registo do professor de Educação Física.
    Os dados ficam só neste dispositivo (IndexedDB). Cópias de segurança em ficheiro JSON. */
 
-const VERSAO_APP = '0.19.3';
+const VERSAO_APP = '0.19.4';
 const DIAS_AUTO = 14; // aulas com mais de 2 semanas ficam registadas automaticamente
 const DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -2015,6 +2015,12 @@ async function abrirDocFicheiro(id) {
   $('#dc-desc', fl).onclick = () => descarregar(f.blob, fx.name);
   $('#dc-fechar', fl).onclick = () => { fecharFolha(); libertarDoc(); };
 }
+/* No iPhone, um ficheiro escolhido guardado tal como vem do seletor pode deixar de se conseguir ler
+   mais tarde (o Safari guarda só uma referência a uma cópia temporária). Até 150 MB guardamos o conteúdo. */
+async function copiaSegura(x) {
+  if (x.size > 150e6) return x;
+  try { return new Blob([await x.arrayBuffer()], { type: x.type || '' }); } catch { return x; }
+}
 // Guarda ficheiros escolhidos (input type=file) na loja 'docs'. depois() redesenha o ecrã.
 function adicionarFicheirosDoc(lista, pastaInicial, depois) {
   lista = [...lista]; if (!lista.length) return;
@@ -2034,7 +2040,7 @@ function adicionarFicheirosDoc(lista, pastaInicial, depois) {
     try {
       const p = pasta(), criado = new Date().toISOString();
       for (const [i, x] of lista.entries())
-        await FicheirosDoc.pôr({ id: novoId('x'), pasta: p, titulo: (um && $('#ad-tit', f).value.trim()) || tituloDe(x), nome: x.name, tipo: x.type || '', tam: x.size, blob: x, criado: new Date(Date.parse(criado) + i).toISOString() });
+        await FicheirosDoc.pôr({ id: novoId('x'), pasta: p, titulo: (um && $('#ad-tit', f).value.trim()) || tituloDe(x), nome: x.name, tipo: x.type || '', tam: x.size, blob: await copiaSegura(x), criado: new Date(Date.parse(criado) + i).toISOString() });
       protegerArmazenamento(); fecharFolha(); depois?.();
     } catch (err) { $('#sim', f).disabled = false; $('#ad-msg', f).textContent = 'Não foi possível guardar (falta de espaço?): ' + err.message; }
   };
