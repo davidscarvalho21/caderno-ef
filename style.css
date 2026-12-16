@@ -243,3 +243,11 @@ details.arquivadas .cartao { opacity: .8; }
 details.ajuda summary { cursor: pointer; }
 details.ajuda p { margin: 8px 0 0; }
 #docs-procura { margin-bottom: 10px; }
+.doc-html { max-height: 65vh; overflow: auto; margin: 10px 0; padding: 10px 12px; border: 1px solid var(--linha); border-radius: 10px; background: #fff; font-size: .9rem; line-height: 1.4; }
+.doc-html p { margin: 0 0 6px; }
+.doc-html h3 { font-size: 1rem; margin: 10px 0 6px; }
+.doc-html pre { white-space: pre-wrap; margin: 0; font-size: .85rem; }
+.doc-tabela { overflow-x: auto; margin: 8px 0; }
+.doc-tabela table { border-collapse: collapse; font-size: .8rem; }
+.doc-tabela td, .doc-tabela th { border: 1px solid var(--linha); padding: 4px 6px; vertical-align: top; }
+.doc-tabela td p { margin: 0; }
