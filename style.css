@@ -251,3 +251,17 @@ details.ajuda p { margin: 8px 0 0; }
 .doc-tabela table { border-collapse: collapse; font-size: .8rem; }
 .doc-tabela td, .doc-tabela th { border: 1px solid var(--linha); padding: 4px 6px; vertical-align: top; }
 .doc-tabela td p { margin: 0; }
+
+/* visor de documentos em ecrã inteiro */
+#visor { position: fixed; inset: 0; z-index: 40; background: #e9edf0; display: flex; flex-direction: column; }
+body.com-visor { overflow: hidden; }
+.visor-topo { display: flex; align-items: center; gap: 6px; padding: calc(8px + env(safe-area-inset-top)) 8px 8px; background: var(--verde); color: #fff; }
+.visor-topo button { background: rgba(255,255,255,.15); color: #fff; border: 0; padding: 8px 12px; min-width: 40px; }
+.visor-tit { flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.visor-corpo { flex: 1; overflow: auto; -webkit-overflow-scrolling: touch; padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); }
+.visor-pagina { display: block; background: #fff; margin: 0 auto 8px; box-shadow: 0 1px 4px rgba(0,0,0,.15); }
+.visor-html { max-height: none; overflow: visible; margin: 0; }
+.visor-html .doc-tabela { overflow: visible; }
+.visor-folhas { display: flex; flex-wrap: nowrap; overflow-x: auto; gap: 6px; padding: 8px; background: #fff; border-bottom: 1px solid var(--linha); }
+.visor-folhas button { flex: none; }
+.folha-xl h3 { display: none; }

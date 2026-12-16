@@ -2,7 +2,7 @@
 /* Caderno EF: app de registo do professor de Educação Física.
    Os dados ficam só neste dispositivo (IndexedDB). Cópias de segurança em ficheiro JSON. */
 
-const VERSAO_APP = '0.19.2';
+const VERSAO_APP = '0.19.3';
 const DIAS_AUTO = 14; // aulas com mais de 2 semanas ficam registadas automaticamente
 const DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -297,7 +297,7 @@ $('#gaveta').addEventListener('click', e => {
   // tocar na secção onde já estás: fecha o menu e volta a mostrar essa secção
   if (a && a.getAttribute('href') === location.hash) { e.preventDefault(); fecharGaveta(); encaminhar(); }
 });
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#gaveta').hidden) fecharGaveta(); });
+document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if ($('#visor')) fecharVisor(); else if (!$('#gaveta').hidden) fecharGaveta(); });
 $('#voltar').addEventListener('click', () => history.length > 1 ? history.back() : (location.hash = '#/'));
 
 function encaminhar() {
@@ -306,7 +306,7 @@ function encaminhar() {
   const ecra = $('#ecra');
   ecra.onclick = ecra.onchange = ecra.onkeydown = null; // cada ecrã liga os seus
   window.scrollTo(0, 0);
-  fecharGaveta();
+  fecharGaveta(); fecharVisor();
   if (!D) { marcarMenu(''); definirTopo('Caderno EF', false); ecra.innerHTML = ecraBoasVindas(); return ligarImportacao(); }
   const [r, a1, a2] = partes;
   if (r === 'turmas') { marcarMenu('turmas'); return ecraTurmas(ecra); }
@@ -357,7 +357,7 @@ function rolaNaHorizontal(el, dx) {
   const repor = () => { ecra.style.transition = 'transform .18s ease, opacity .18s ease'; ecra.style.transform = ''; ecra.style.opacity = ''; };
   document.addEventListener('touchstart', e => {
     ini = null; horizontal = null;
-    if (!D || !D.config.deslizar || e.touches.length !== 1 || !$('#folha').hidden || !$('#gaveta').hidden) return;
+    if (!D || !D.config.deslizar || e.touches.length !== 1 || !$('#folha').hidden || !$('#gaveta').hidden || $('#visor')) return;
     const t = e.touches[0];
     if (t.clientX < MARGEM || t.clientX > innerWidth - MARGEM) return;
     if (e.target.closest('input, textarea, select, [contenteditable], #folha, #nova-versao')) return;
@@ -1911,12 +1911,90 @@ async function htmlDoFicheiro(f) {
     return docxParaHtml(new TextDecoder().decode(e.content));
   }
   const wb = XLSX.read(dados, { type: 'array' });
-  return wb.SheetNames.map(n => `${wb.SheetNames.length > 1 ? `<h3>${esc(n)}</h3>` : ''}<div class="doc-tabela">${XLSX.utils.sheet_to_html(wb.Sheets[n], { header: '', footer: '' })}</div>`).join('');
+  return wb.SheetNames.map((n, i) => `<section class="folha-xl" data-folha="${i}" data-nome="${esc(n)}">${wb.SheetNames.length > 1 ? `<h3>${esc(n)}</h3>` : ''}<div class="doc-tabela">${XLSX.utils.sheet_to_html(wb.Sheets[n], { header: '', footer: '' })}</div></section>`).join('');
 }
 let urlObjetoDoc = null;
 function libertarDoc() { if (urlObjetoDoc) { URL.revokeObjectURL(urlObjetoDoc); urlObjetoDoc = null; } }
+/* Visor de ecrã inteiro (fotos, PDF, Word, Excel, texto): mostra o documento todo, ajustado à largura
+   do ecrã, com botões para aumentar/diminuir. Os PDF são desenhados página a página com o pdf.js
+   (pasta pdfjs/, só carregado quando é preciso), porque no iPhone um PDF dentro da app só mostra a 1.ª página. */
+const ehPdfF = f => /pdf/.test(f.tipo || '') || /\.pdf$/i.test(f.nome || '');
+const ehImagemF = f => /^image\//.test(f.tipo || '') || /\.(jpe?g|png|gif|webp)$/i.test(f.nome || '');
+const abreNoVisor = f => ehPdfF(f) || ehImagemF(f) || podeVerNaApp(f);
+let pdfjs = null;
+async function carregarPdfjs() {
+  if (pdfjs) return pdfjs;
+  pdfjs = await import('./pdfjs/pdf.min.mjs');
+  pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdfjs/pdf.worker.min.mjs', location.href).href;
+  return pdfjs;
+}
+function fecharVisor() { const v = $('#visor'); if (!v) return; v.remove(); document.body.classList.remove('com-visor'); libertarDoc(); }
+async function abrirVisor(f) {
+  fecharFolha(); fecharVisor();
+  libertarDoc(); urlObjetoDoc = URL.createObjectURL(f.blob);
+  const fx = ficheiroDe(f);
+  let podeEnviar = false; try { podeEnviar = !!navigator.canShare?.({ files: [fx] }); } catch { }
+  const v = document.createElement('div'); v.id = 'visor'; v.setAttribute('role', 'dialog'); v.setAttribute('aria-label', f.titulo);
+  v.innerHTML = `<div class="visor-topo"><button id="vs-fechar" aria-label="Fechar">✕</button><div class="visor-tit">${esc(f.titulo)}</div>
+      <button id="vs-menos" aria-label="Diminuir">−</button><button id="vs-mais" aria-label="Aumentar">+</button>
+      ${podeEnviar ? '<button id="vs-enviar">Enviar…</button>' : '<button id="vs-desc">Descarregar</button>'}</div>
+    <div class="visor-corpo"><div class="visor-conteudo"><p class="peq" style="padding:16px">A abrir…</p></div></div>`;
+  document.body.appendChild(v); document.body.classList.add('com-visor');
+  const corpo = $('.visor-corpo', v), cont = $('.visor-conteudo', v);
+  $('#vs-fechar', v).onclick = fecharVisor;
+  const be = $('#vs-enviar', v); if (be) be.onclick = () => navigator.share({ files: [fx], title: f.titulo }).catch(() => {});
+  const bd = $('#vs-desc', v); if (bd) bd.onclick = () => descarregar(f.blob, fx.name);
+  let zoom = 1, base = 1;
+  const aplicar = () => { cont.style.zoom = String(base * zoom); };
+  $('#vs-menos', v).onclick = () => { zoom = Math.max(0.5, zoom / 1.25); aplicar(); };
+  $('#vs-mais', v).onclick = () => { zoom = Math.min(5, zoom * 1.25); aplicar(); };
+  const largura = () => corpo.clientWidth - 16;
+  try {
+    if (ehImagemF(f)) {
+      cont.innerHTML = `<img src="${urlObjetoDoc}" alt="${esc(f.titulo)}" style="display:block;width:${largura()}px;height:auto">`;
+    } else if (ehPdfF(f)) {
+      const lib = await carregarPdfjs();
+      const pdf = await lib.getDocument({ data: new Uint8Array(await f.blob.arrayBuffer()), isEvalSupported: false }).promise;
+      cont.innerHTML = '';
+      const w = largura(), dpr = Math.min(3, (window.devicePixelRatio || 1) * 1.5);
+      for (let n = 1; n <= pdf.numPages; n++) {
+        if (!document.body.contains(v)) return;
+        const pg = await pdf.getPage(n);
+        const vp1 = pg.getViewport({ scale: 1 }), escala = w / vp1.width, vp = pg.getViewport({ scale: escala * dpr });
+        const c = document.createElement('canvas'); c.width = vp.width; c.height = vp.height;
+        c.style.width = `${w}px`; c.style.height = `${vp.height / dpr}px`; c.className = 'visor-pagina';
+        cont.appendChild(c);
+        await pg.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+      }
+    } else {
+      const w = largura();
+      cont.innerHTML = `<div class="doc-html visor-html">${await htmlDoFicheiro(f) || '<p class="peq">O documento parece vazio.</p>'}</div>`;
+      // ajustar à largura do ecrã: tabelas largas (ex.: calendário com 12 meses) ficam todas visíveis;
+      // folhas de Excel muito largas ficam no mínimo a 40% (desliza para o lado para ver o resto)
+      const ajustar = () => {
+        cont.style.width = `${w}px`; zoom = 1;
+        const larg = Math.max(cont.scrollWidth, ...[...cont.querySelectorAll('table')].filter(t => t.offsetParent).map(t => t.offsetWidth + 30));
+        if (larg > w) cont.style.width = `${larg}px`;
+        base = larg > w ? Math.max(0.4, w / larg) : 1; aplicar(); corpo.scrollTo(0, 0);
+      };
+      const folhas = [...cont.querySelectorAll('.folha-xl')];
+      if (folhas.length > 1) {
+        const sep = document.createElement('div'); sep.className = 'visor-folhas chips';
+        sep.innerHTML = folhas.map((s, i) => `<button data-i="${i}" class="${i ? '' : 'on'}">${esc(s.dataset.nome)}</button>`).join('');
+        corpo.before(sep);
+        const mostrar = i => { folhas.forEach((s, j) => { s.hidden = j !== i; }); sep.querySelectorAll('button').forEach((b, j) => b.classList.toggle('on', j === i)); ajustar(); };
+        sep.onclick = e => { const b = e.target.closest('button'); if (b) mostrar(+b.dataset.i); };
+        mostrar(0);
+      } else ajustar();
+    }
+  } catch (err) {
+    console.error(err);
+    cont.innerHTML = `<p class="peq" style="padding:16px">Não foi possível mostrar este documento (${esc(err.message)}).${podeEnviar ? ' Toca em "Enviar…" para o abrir no Word ou noutra app.' : ''}</p>`;
+  }
+}
 async function abrirDocFicheiro(id) {
   const f = await FicheirosDoc.ler(id); if (!f) return;
+  if (abreNoVisor(f)) return abrirVisor(f);
   libertarDoc(); urlObjetoDoc = URL.createObjectURL(f.blob);
   const tipo = f.tipo || '', ehPdf = /pdf/.test(tipo) || /\.pdf$/i.test(f.nome || '');
   const prev = /^image\//.test(tipo) ? `<img class="doc-prev" src="${urlObjetoDoc}" alt="${esc(f.titulo)}">`
