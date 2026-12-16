@@ -141,3 +141,17 @@ td.nomecel { min-width: 120px; }
 .slot [data-c="dia"] { grid-column: 1; } .slot [data-c="sala"] { grid-column: 2; } .slot .icone-x { grid-column: 3; grid-row: 1; }
 .slot [data-c="inicio"] { grid-column: 1; grid-row: 2; } .slot [data-c="fim"] { grid-column: 2; grid-row: 2; }
 #nova-versao { position: fixed; left: 12px; right: 12px; bottom: calc(72px + env(safe-area-inset-bottom)); z-index: 30; padding: 14px; font-size: 1rem; border-radius: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.25); }
+
+/* vídeos dos gestos técnicos */
+.vid-cartao { display: flex; gap: 12px; align-items: flex-start; cursor: pointer; }
+.vid-mini { position: relative; flex: none; width: 64px; height: 40px; padding: 0; border-radius: 8px; overflow: hidden; background: #26323b; border: 0; display: flex; align-items: center; justify-content: center; }
+.vid-mini.grande { width: 128px; height: 72px; }
+.vid-mini img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.vid-mini span { position: relative; color: #fff; font-size: 1.1rem; background: rgba(0,0,0,.55); border-radius: 99px; width: 30px; height: 30px; display: flex; align-items: center; justify-content: center; }
+.vid-fonte { margin-top: 4px; font-style: italic; }
+#folha .painel.painel-video { max-width: 1000px; }
+.vid-moldura { position: relative; width: 100%; aspect-ratio: 16 / 9; margin: 10px 0; background: #000; border-radius: 10px; overflow: hidden; }
+.vid-moldura iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.vid-leitor { width: 100%; max-height: 60vh; margin: 10px 0; background: #000; border-radius: 10px; }
+a.botao { text-decoration: none; display: inline-block; }
+@media (max-width: 420px) { .vid-mini.grande { width: 96px; height: 54px; } }
