@@ -162,3 +162,12 @@ a.botao { text-decoration: none; display: inline-block; }
 .doc-mini { width: 40px; background: #e9f0fa; }
 .doc-mini span { background: none; color: inherit; }
 .botao.prim { background: var(--verde); color: #fff; border-color: var(--verde); }
+
+/* ecrã de abertura */
+#abertura { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  background: var(--verde); color: #fff; text-align: center; padding: env(safe-area-inset-top) 24px env(safe-area-inset-bottom); transition: opacity .4s ease; cursor: pointer; }
+#abertura img { width: 120px; height: 120px; border-radius: 28px; box-shadow: 0 6px 24px rgba(0,0,0,.25); }
+#abertura .ab-nome { font-size: 1.8rem; font-weight: 700; margin-top: 8px; }
+#abertura .ab-versao { font-size: .95rem; opacity: .85; min-height: 1.2em; }
+#abertura .ab-autor { position: absolute; bottom: calc(28px + env(safe-area-inset-bottom)); font-size: .85rem; opacity: .8; line-height: 1.4; }
+#abertura.sai { opacity: 0; pointer-events: none; }

@@ -2,7 +2,7 @@
 /* Caderno EF: app de registo do professor de Educação Física.
    Os dados ficam só neste dispositivo (IndexedDB). Cópias de segurança em ficheiro JSON. */
 
-const VERSAO_APP = '0.15.0';
+const VERSAO_APP = '0.16.0';
 const DIAS_AUTO = 14; // aulas com mais de 2 semanas ficam registadas automaticamente
 const DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -1539,6 +1539,18 @@ function avisoNovaVersao() {
   document.body.appendChild(b);
 }
 
+/* ---------- ecrã de abertura: logótipo, versão e autoria; some ao fim de 1,5 s ou ao tocar ---------- */
+function abertura() {
+  const el = $('#abertura'); if (!el) return () => {};
+  $('#ab-versao').textContent = 'Versão ' + VERSAO_APP;
+  const inicio = Date.now(); let pronto = false, fechado = false;
+  const fechar = () => { if (fechado) return; fechado = true; el.classList.add('sai'); setTimeout(() => el.remove(), 450); };
+  el.addEventListener('click', fechar);
+  setTimeout(() => { if (pronto) fechar(); }, 1500);
+  return () => { pronto = true; if (Date.now() - inicio >= 1500) fechar(); };
+}
+const fimAbertura = abertura();
+
 /* ---------- arranque ---------- */
 (async () => {
   try { const v = await BD.ler(); D = v ? normalizar(v) : null; } catch (e) { console.error(e); }
@@ -1546,6 +1558,7 @@ function avisoNovaVersao() {
   try { await Copias.diaria(); } catch (e) { console.error(e); }
   if (preencherAulasPassadas()) guardar();
   encaminhar();
+  fimAbertura();
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) return;
     Copias.diaria().catch(console.error);
