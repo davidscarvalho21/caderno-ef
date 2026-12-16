@@ -1,5 +1,5 @@
-const CACHE = 'caderno-ef-v25';
-const FILES = ['./', './index.html', './app.js', './dados-fixos.js', './xlsx.full.min.js', './style.css', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
+const CACHE = 'caderno-ef-v26';
+const FILES = ['./', './index.html', './app.js', './dados-fixos.js', './xlsx.full.min.js', './style.css', './manifest.webmanifest', './icon-192.png', './icon-512.png', './pdfjs/pdf.min.mjs', './pdfjs/pdf.worker.min.mjs'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
