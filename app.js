@@ -2,7 +2,7 @@
 /* Caderno EF: app de registo do professor de Educação Física.
    Os dados ficam só neste dispositivo (IndexedDB). Cópias de segurança em ficheiro JSON. */
 
-const VERSAO_APP = '0.14.1';
+const VERSAO_APP = '0.15.0';
 const DIAS_AUTO = 14; // aulas com mais de 2 semanas ficam registadas automaticamente
 const DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -1367,18 +1367,24 @@ function ecraTestes(ecra) {
   const anoSel = ecraTestes.ano || '';
   const banco = QUESTOES.filter(q => !anoSel || !q.anos || q.anos.includes(+anoSel));
   const temas = [...new Set(banco.map(q => q.tema))];
+  const escolhidos = (ecraTestes.temas ||= new Set()); // nenhum tema escolhido por omissão
   let h = `<div class="cartao nao-imprimir"><div class="forte">Gerar teste a partir do banco de questões</div>
     <div class="peq">${QUESTOES.length} perguntas no banco. Para testes no telemóvel com correção automática, usa a folha "Banco de Questões EF" na Drive (menu Caderno EF › Gerar teste).</div>
     <label for="ano-teste">Ano</label><select id="ano-teste"><option value="">Todos</option><option value="7" ${anoSel === '7' ? 'selected' : ''}>7.º ano</option><option value="9" ${anoSel === '9' ? 'selected' : ''}>9.º ano</option></select>
-    <label>Temas</label><div class="chips" id="temas">${temas.map(tm => `<button class="on" data-t="${esc(tm)}">${esc(tm)} (${banco.filter(q => q.tema === tm).length})</button>`).join('')}</div>
+    <label>Temas <span class="peq">(toca para escolher)</span></label><div class="chips" id="temas">${temas.map(tm => `<button class="${escolhidos.has(tm) ? 'on' : ''}" data-t="${esc(tm)}">${esc(tm)} (${banco.filter(q => q.tema === tm).length})</button>`).join('')}</div>
     <label for="nq">N.º de perguntas</label><input id="nq" type="number" min="1" max="${banco.length}" value="${Math.min(20, banco.length)}">
     <label><input type="checkbox" id="baralhar" checked style="width:auto"> Baralhar a ordem das opções</label>
     <div class="botoes"><button class="prim" id="gerar">Gerar teste</button></div></div><div id="teste"></div>`;
   ecra.innerHTML = h;
   $('#ano-teste').onchange = e => { ecraTestes.ano = e.target.value; ecraTestes(ecra); };
-  $('#temas').onclick = e => { const b = e.target.closest('button'); if (b) b.classList.toggle('on'); };
+  $('#temas').onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    b.classList.toggle('on');
+    if (b.classList.contains('on')) escolhidos.add(b.dataset.t); else escolhidos.delete(b.dataset.t);
+  };
   $('#gerar').onclick = () => {
     const sel = [...document.querySelectorAll('#temas button.on')].map(b => b.dataset.t);
+    if (!sel.length) { testeAtual = null; $('#teste').innerHTML = '<div class="cartao peq">Escolhe pelo menos um tema.</div>'; return; }
     let pool = banco.filter(q => sel.includes(q.tema));
     pool = pool.map(q => [Math.random(), q]).sort((a, b) => a[0] - b[0]).map(x => x[1]).slice(0, Math.max(1, +$('#nq').value || 10));
     const baralhar = $('#baralhar').checked;
