@@ -2,7 +2,7 @@
 /* Caderno EF: app de registo do professor de Educação Física.
    Os dados ficam só neste dispositivo (IndexedDB). Cópias de segurança em ficheiro JSON. */
 
-const VERSAO_APP = '0.18.1';
+const VERSAO_APP = '0.19';
 const DIAS_AUTO = 14; // aulas com mais de 2 semanas ficam registadas automaticamente
 const DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -24,14 +24,13 @@ const BD = {
   _db: null,
   abrir() {
     return this._db ||= new Promise((ok, erro) => {
-      const r = indexedDB.open('caderno-ef', 3);
+      // v4: loja 'docs' (ficheiros do menu Docs). O sw.js abre a mesma base de dados com a mesma versão.
+      const r = indexedDB.open('caderno-ef', 4);
       r.onupgradeneeded = () => {
         const db = r.result;
-        if (!db.objectStoreNames.contains('estado')) db.createObjectStore('estado');
-        if (!db.objectStoreNames.contains('copias')) db.createObjectStore('copias');
-        if (!db.objectStoreNames.contains('videos')) db.createObjectStore('videos');
+        for (const loja of ['estado', 'copias', 'videos', 'docs']) if (!db.objectStoreNames.contains(loja)) db.createObjectStore(loja);
       };
-      r.onsuccess = () => ok(r.result);
+      r.onsuccess = () => { r.result.onversionchange = () => { r.result.close(); this._db = null; }; ok(r.result); };
       r.onerror = () => { this._db = null; erro(r.error); };
     });
   },
@@ -256,15 +255,59 @@ function definirTopo(titulo, comVoltar) {
   $('#titulo').textContent = titulo;
   $('#voltar').hidden = !comVoltar;
 }
-function marcarMenu(r) { document.querySelectorAll('#menu a').forEach(a => a.classList.toggle('ativo', a.dataset.r === r)); }
+function marcarMenu(r) { document.querySelectorAll('#menu a').forEach(a => a.classList.toggle('ativo', a.dataset.r === r)); marcarGaveta(null); }
+
+/* ---------- menu lateral (definições), aberto pelo botão ☰ no canto superior esquerdo ---------- */
+const SECOES_DEF = [
+  ['topo', '⚙️', 'Definições'],
+  ['copia', '💾', 'Cópia de segurança'],
+  ['automaticas', '🕘', 'Cópias automáticas'],
+  ['ano', '📆', 'Ano letivo'],
+  ['anos', '🗂️', 'Gerir anos letivos', '#/anos'],
+  ['excel', '📊', 'Exportar para Excel'],
+  ['presencas', '✅', 'Presenças e gestos'],
+  ['avaliacao', '🎯', 'Avaliação'],
+  ['instalar', '📲', 'Instalar a app'],
+  ['sobre', 'ℹ️', 'Sobre'],
+];
+function desenharGaveta() {
+  const p = $('#gaveta .gaveta-painel');
+  p.innerHTML = `<div class="gaveta-topo"><img src="icon-192.png" alt="" width="40" height="40"><div><div class="forte">Caderno EF</div><div class="peq">Versão ${esc(VERSAO_APP)}</div></div>
+      <button class="icone" id="fechar-gaveta" aria-label="Fechar o menu">✕</button></div>
+    ${D ? SECOES_DEF.map(([k, ic, nome, href]) => `<a href="${href || (k === 'topo' ? '#/definicoes' : '#/definicoes/' + k)}" data-s="${k}" class="${k === 'topo' ? 'principal' : ''}"><span>${ic}</span>${esc(nome)}</a>`).join('')
+      : '<p class="peq" style="padding:0 16px">Importa primeiro o ficheiro de dados das turmas.</p>'}`;
+  $('#fechar-gaveta', p).onclick = fecharGaveta;
+}
+function abrirGaveta() {
+  desenharGaveta(); marcarGaveta(abrirGaveta.atual);
+  const g = $('#gaveta'); g.hidden = false; void g.offsetWidth; g.classList.add('aberta');
+  $('#abrir-gaveta').setAttribute('aria-expanded', 'true');
+  setTimeout(() => $('#gaveta a, #fechar-gaveta')?.focus(), 50);
+}
+function fecharGaveta() {
+  const g = $('#gaveta'); if (g.hidden) return;
+  g.classList.remove('aberta'); $('#abrir-gaveta').setAttribute('aria-expanded', 'false');
+  setTimeout(() => { if (!g.classList.contains('aberta')) g.hidden = true; }, 220);
+}
+function marcarGaveta(k) { abrirGaveta.atual = k; document.querySelectorAll('#gaveta a').forEach(a => a.classList.toggle('ativo', a.dataset.s === k)); }
+$('#abrir-gaveta').addEventListener('click', () => ($('#gaveta').hidden ? abrirGaveta() : fecharGaveta()));
+$('#gaveta').addEventListener('click', e => {
+  if (e.target.id === 'gaveta') return fecharGaveta();
+  const a = e.target.closest('a[href]');
+  // tocar na secção onde já estás: fecha o menu e volta a mostrar essa secção
+  if (a && a.getAttribute('href') === location.hash) { e.preventDefault(); fecharGaveta(); encaminhar(); }
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#gaveta').hidden) fecharGaveta(); });
 $('#voltar').addEventListener('click', () => history.length > 1 ? history.back() : (location.hash = '#/'));
 
 function encaminhar() {
   fecharFolha();
   const partes = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
   const ecra = $('#ecra');
+  ecra.onclick = ecra.onchange = ecra.onkeydown = null; // cada ecrã liga os seus
   window.scrollTo(0, 0);
-  if (!D) { marcarMenu('definicoes'); definirTopo('Caderno EF', false); ecra.innerHTML = ecraBoasVindas(); return ligarImportacao(); }
+  fecharGaveta();
+  if (!D) { marcarMenu(''); definirTopo('Caderno EF', false); ecra.innerHTML = ecraBoasVindas(); return ligarImportacao(); }
   const [r, a1, a2] = partes;
   if (r === 'turmas') { marcarMenu('turmas'); return ecraTurmas(ecra); }
   if (r === 'turma') { marcarMenu('turmas'); return ecraTurma(ecra, a1, a2 || 'aulas'); }
@@ -275,8 +318,9 @@ function encaminhar() {
   if (r === 'mod') { marcarMenu('turmas'); return ecraModalidade(ecra, a1, a2, partes[3]); }
   if (r === 'testes') { marcarMenu('testes'); return ecraTestes(ecra); }
   if (r === 'videos') { marcarMenu('videos'); return ecraVideos(ecra, a1); }
-  if (r === 'definicoes') { marcarMenu('definicoes'); return ecraDefinicoes(ecra); }
-  if (r === 'anos') { marcarMenu('definicoes'); return ecraAnos(ecra); }
+  if (r === 'docs') { marcarMenu('docs'); return ecraDocs(ecra, a1); }
+  if (r === 'definicoes') { marcarMenu(''); marcarGaveta(a1 || 'topo'); ecraDefinicoes(ecra); if (a1) { const ir = () => document.getElementById('def-' + a1)?.scrollIntoView(); ir(); setTimeout(ir, 200); } return; }
+  if (r === 'anos') { marcarMenu(''); marcarGaveta('anos'); return ecraAnos(ecra); }
   marcarMenu('hoje');
   ecraHoje(ecra, r === 'dia' ? a1 : hojeISO());
 }
@@ -284,14 +328,14 @@ window.addEventListener('hashchange', encaminhar);
 
 /* ---------- deslizar o dedo para mudar de menu ----------
    Dentro de um ecrã com separadores (turma, FITescola, Avaliação), passa ao separador ao lado.
-   Nos outros ecrãs, passa ao menu de baixo ao lado (Hoje, Turmas, Testes, Definições).
+   Nos outros ecrãs, passa ao menu de baixo ao lado (Hoje, Turmas, Testes, Vídeos, Docs).
    Ignora gestos que começam em campos de escrita, em zonas com deslocação horizontal própria
    (tabelas largas, barra de separadores), junto às margens (gesto "voltar" do iPhone) ou com a folha aberta. */
 function destinoDeslizar(dir) {
   const sep = [...document.querySelectorAll('#ecra .separadores a')];
   const iSep = sep.findIndex(a => a.classList.contains('ativo'));
   // fora dos separadores, só nos ecrãs principais (não numa aula, aluno ou modalidade abertos)
-  if (iSep < 0 && !['', 'dia', 'turmas', 'testes', 'videos', 'definicoes'].includes(location.hash.replace(/^#\/?/, '').split('/')[0])) return null;
+  if (iSep < 0 && !['', 'dia', 'turmas', 'testes', 'videos', 'docs'].includes(location.hash.replace(/^#\/?/, '').split('/')[0])) return null;
   const lista = iSep >= 0 ? sep : [...document.querySelectorAll('#menu a')];
   const i = iSep >= 0 ? iSep : lista.findIndex(a => a.classList.contains('ativo'));
   if (i < 0) return null;
@@ -313,7 +357,7 @@ function rolaNaHorizontal(el, dx) {
   const repor = () => { ecra.style.transition = 'transform .18s ease, opacity .18s ease'; ecra.style.transform = ''; ecra.style.opacity = ''; };
   document.addEventListener('touchstart', e => {
     ini = null; horizontal = null;
-    if (!D || !D.config.deslizar || e.touches.length !== 1 || !$('#folha').hidden) return;
+    if (!D || !D.config.deslizar || e.touches.length !== 1 || !$('#folha').hidden || !$('#gaveta').hidden) return;
     const t = e.touches[0];
     if (t.clientX < MARGEM || t.clientX > innerWidth - MARGEM) return;
     if (e.target.closest('input, textarea, select, [contenteditable], #folha, #nova-versao')) return;
@@ -1220,7 +1264,7 @@ function ecraDefinicoes(ecra) {
   definirTopo('Definições', false);
   const ult = D.config.ultimaCopia ? new Date(D.config.ultimaCopia).toLocaleString('pt-PT') : 'nunca';
   ecra.innerHTML = `
-    <h2>Cópia de segurança</h2>
+    <h2 id="def-copia">Cópia de segurança</h2>
     <div class="cartao"><p class="peq">Os dados estão guardados só neste dispositivo. Exporta uma cópia todas as semanas e guarda-a na tua Drive ou no computador. Para passar os dados do telemóvel para o computador (ou o contrário), exporta num e escolhe "Juntar com uma cópia" no outro.</p>
       <div class="peq">Última cópia: <b>${esc(ult)}</b></div>
       <div class="botoes"><button class="prim" id="exportar">Exportar cópia</button>
@@ -1228,16 +1272,16 @@ function ecraDefinicoes(ecra) {
       <label class="botao">Substituir por uma cópia<input type="file" id="importar-copia" accept=".json,application/json" hidden></label></div>
       <p class="peq"><b>Juntar</b> acrescenta o que foi registado no outro aparelho e, quando o mesmo registo foi alterado nos dois, fica a alteração mais recente. <b>Substituir</b> apaga os dados deste aparelho e põe os do ficheiro.</p>
       <p class="peq" id="msg"></p></div>
-    <h2>Cópias automáticas</h2>
+    <h2 id="def-automaticas">Cópias automáticas</h2>
     <div class="cartao"><p class="peq">A app guarda sozinha uma cópia por dia (últimas ${COPIAS_DIARIAS} dias) e outra antes de cada importação ou restauro. Ficam neste aparelho: protegem contra enganos, mas não contra a perda do telemóvel, por isso continua a exportar a cópia semanal.</p>
       <div class="peq" id="persistente"></div>
       <div id="lista-copias" class="peq">A carregar…</div></div>
-    <h2>Ano letivo</h2>
+    <h2 id="def-ano">Ano letivo</h2>
     <div class="cartao">${seletorAno('ano-def')}<p class="peq">Em Gerir anos: calendário de cada ano (dias sem aulas, semestres, aferição FIT), criar o ano seguinte e arquivar as turmas de um ano.</p></div>
-    <h2>Excel</h2>
+    <h2 id="def-excel">Excel</h2>
     <div class="cartao"><p class="peq">Um ficheiro Excel por turma de ${esc(D.config.anoAtivo)}, com presenças, ocorrências, FITescola, avaliação e alunos. As turmas arquivadas exportam-se dentro da própria turma.</p>
       <div class="botoes">${turmasDoAno(D.config.anoAtivo).map(t => `<button data-exp="${t.id}">${esc(t.nome)} · ${esc(sigla(t))}</button>`).join('')}</div></div>
-    <h2>Presenças</h2>
+    <h2 id="def-presencas">Presenças</h2>
     <div class="cartao"><label style="display:flex;gap:10px;align-items:center;color:var(--texto)"><input type="checkbox" id="pres-auto" style="width:auto" ${D.config.presencaAuto ? 'checked' : ''}>
       Aulas com mais de 2 semanas ficam registadas automaticamente</label>
       <p class="peq">Passadas 2 semanas, os alunos sem registo ficam como presentes e a aula deixa de aparecer como por registar. Podes corrigir depois na aula. Aulas com falta do professor não são alteradas.</p>
@@ -1247,12 +1291,12 @@ function ecraDefinicoes(ecra) {
       <label style="display:flex;gap:10px;align-items:center;color:var(--texto)"><input type="checkbox" id="deslizar" style="width:auto" ${D.config.deslizar ? 'checked' : ''}>
       Mudar de menu a deslizar o dedo</label>
       <p class="peq">Desliza para a esquerda ou para a direita para passar ao menu seguinte ou anterior. Dentro de uma turma, passa entre Aulas, Alunos, Horário, FITescola e Avaliação. Tabelas largas e campos de escrita não são afetados.</p></div>
-    <h2>Avaliação</h2>
+    <h2 id="def-avaliacao">Avaliação</h2>
     <div class="cartao"><label for="afericao">Data de aferição da idade (FITescola) em ${esc(D.config.anoAtivo)}</label><input type="date" id="afericao" value="${esc(D.anos[D.config.anoAtivo].afericao || '')}"></div>
-    <h2>Instalar</h2>
+    <h2 id="def-instalar">Instalar</h2>
     <div class="cartao"><p class="peq">No Android ou no computador (Chrome/Edge): botão abaixo ou menu do browser › Instalar app. No iPhone (Safari): Partilhar › Adicionar ao ecrã principal.</p>
       <button id="instalar" ${pedidoInstalacao ? '' : 'disabled'}>Instalar no dispositivo</button></div>
-    <h2>Sobre</h2>
+    <h2 id="def-sobre">Sobre</h2>
     <div class="cartao peq">Caderno EF ${VERSAO_APP} · ${esc(D.escola || '')} · ${esc(D.config.anoAtivo)} · ${esc(D.professor || '')}
       <div class="botoes"><button class="perigo" id="apagar">Apagar todos os dados deste dispositivo</button></div></div>`;
   $('#exportar').onclick = () => {
@@ -1602,12 +1646,16 @@ function ecraVideos(ecra, mod) {
       <button data-apagar-fich="${esc(f.id)}" aria-label="Apagar">✕</button></div>`;
     h += `<div class="botoes" style="align-items:center"><button id="add-link">+ Link</button><label class="botao">+ Vídeo do aparelho<input type="file" id="add-fich" accept="video/*" hidden></label></div></div>`;
     const docs = (D.meusDocs || []).filter(d => d.mod === mod);
+    let docsF = [];
+    try { docsF = (await FicheirosDoc.listar()).filter(x => !x.link && pastaDe(x) === mod); } catch { }
     h += `<h2>Documentos</h2><div class="cartao">`;
-    if (!docs.length) h += `<p class="peq">Guarda aqui os links dos teus documentos desta modalidade (fichas, regulamentos, apresentações no Drive…) para os abrires ou partilhares no Classroom com um toque.</p>`;
+    for (const x of docsF) h += `<div class="aluno"><button class="vid-mini doc-mini" data-docf="${esc(x.id)}" aria-label="Abrir"><span>${iconeDoc(x.tipo, x.nome)}</span></button>
+      <div class="nome"><b>${esc(x.titulo)}</b><small style="color:var(--suave)">${esc(nomeTipoFich(x))} · ${tamanho(x.tam || 0)} · neste aparelho</small></div></div>`;
+    if (!docs.length && !docsF.length) h += `<p class="peq">Guarda aqui os links dos teus documentos desta modalidade (fichas, regulamentos, apresentações no Drive…) para os abrires ou partilhares no Classroom com um toque.</p>`;
     for (const d of docs) h += `<div class="aluno"><button class="vid-mini doc-mini" data-doc="${esc(d.id)}" aria-label="Abrir"><span>📄</span></button>
       <div class="nome"><b>${esc(d.titulo)}</b><small style="color:var(--suave)">${esc(tipoDoc(d.url))}${d.nota ? ` · ${esc(d.nota)}` : ''}</small></div>
       ${iconeClassroom(d.url, d.titulo, d.nota || `${mod}: ${d.titulo}`)}<button data-apagar-doc="${esc(d.id)}" aria-label="Apagar">✕</button></div>`;
-    h += `<div class="botoes"><button id="add-doc">+ Documento</button></div>
+    h += `<div class="botoes"><button id="add-doc">+ Link</button><label class="botao">+ Ficheiro<input type="file" id="add-docf" multiple hidden></label><a class="botao" href="#/docs/${encodeURIComponent(mod)}">Ver em Docs ›</a></div>
       <p class="peq">No Classroom escolhes a turma e se é material, trabalho ou aviso. Confirma que o documento está partilhado com os alunos (ex.: "Qualquer pessoa da aevm.pt com o link").</p></div>`;
     if (sug.length) {
       h += `<h2>Sugeridos</h2><p class="peq">Vídeos públicos do YouTube, vistos no leitor oficial. A fonte aparece em cada vídeo.${navigator.onLine ? '' : ' <b>Sem internet: os vídeos sugeridos não abrem.</b>'}</p>`;
@@ -1623,8 +1671,9 @@ function ecraVideos(ecra, mod) {
   desenhar();
   ecra.onclick = async e => {
     if (e.target.closest('a')) return;
-    const b = e.target.closest('[data-sug], [data-link], [data-fich], [data-apagar-link], [data-apagar-fich], #add-link, [data-doc], [data-apagar-doc], #add-doc');
+    const b = e.target.closest('[data-sug], [data-link], [data-fich], [data-apagar-link], [data-apagar-fich], #add-link, [data-doc], [data-docf], [data-apagar-doc], #add-doc');
     if (!b) return;
+    if (b.dataset.docf) return abrirDocFicheiro(b.dataset.docf);
     if (b.dataset.sug != null) { const v = sug[+b.dataset.sug]; return abrirVideoYT(v.v, v.g, `${v.c} (YouTube)`, v.p, mod); }
     if (b.dataset.doc) { const d = (D.meusDocs || []).find(x => x.id === b.dataset.doc); if (d) window.open(d.url, '_blank', 'noopener'); return; }
     if (b.dataset.apagarDoc) return confirmar('Apagar este documento da lista? (O ficheiro no Drive não é apagado.)', () => {
@@ -1698,6 +1747,7 @@ function ecraVideos(ecra, mod) {
   };
   ecra.onkeydown = e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-sug]')) { e.preventDefault(); e.target.click(); } };
   ecra.onchange = async e => {
+    if (e.target.id === 'add-docf') { const l = [...e.target.files]; e.target.value = ''; return adicionarFicheirosDoc(l, mod, desenhar); }
     if (e.target.id !== 'add-fich') return;
     const fich = e.target.files[0]; e.target.value = ''; if (!fich) return;
     const tit = fich.name.replace(/\.[^.]+$/, '');
@@ -1727,6 +1777,264 @@ function abrirVideoYT(id, titulo, fonte, pontos, mod) {
     <div class="botoes">${botaoClassroom(url, titulo, [mod ? `${mod}: ${titulo}` : titulo, pontos ? `Pontos-chave: ${pontos}` : '', `Fonte: ${fonte}`].filter(Boolean).join('\n'))}<a class="botao" href="${url}" target="_blank" rel="noopener">Abrir no YouTube</a><button id="vid-fechar">Fechar</button></div>`);
   f.firstElementChild.classList.add('painel-video');
   $('#vid-fechar', f).onclick = fecharFolha;
+}
+
+/* ---------- Docs: documentos e fotos do professor ----------
+   Ficheiros (fotos, PDF, Word, Excel… vindos das Fotos, da app Ficheiros, do Google Drive ou de anexos
+   de emails guardados em Ficheiros): ficam só neste aparelho, na loja 'docs' do IndexedDB, e abrem sem
+   internet. Não vão na cópia de segurança (JSON); "Guardar todos" envia-os de uma vez para Ficheiros/Drive.
+   Links (Drive, Docs, Sheets…): ficam em D.meusDocs e vão nas cópias. O campo mod é a pasta: quando a pasta
+   é uma modalidade, o documento aparece também em Vídeos › modalidade › Documentos.
+   No Android, a app instalada recebe ficheiros e links partilhados por outras apps (share_target no
+   manifesto, tratado no sw.js): ficam na pasta "Recebidos". O iPhone não permite isso a apps web. */
+const FicheirosDoc = {
+  listar() { return BD.pedido('docs', 'readonly', s => s.getAll()).then(l => l || []); },
+  ler(id) { return BD.pedido('docs', 'readonly', s => s.get(id)); },
+  pôr(v) { return BD.pedido('docs', 'readwrite', s => s.put(v, v.id)); },
+  apagar(id) { return BD.pedido('docs', 'readwrite', s => s.delete(id)); },
+};
+const PASTA_RECEBIDOS = 'Recebidos';
+const pastaDe = x => x.pasta || x.mod || 'Geral';
+const semExt = n => String(n || '').replace(/\.[^.]+$/, '');
+function pastasSugeridas(extra = []) {
+  const turmas = D ? turmasDoAno(D.config.anoAtivo).map(t => t.nome) : [];
+  return [...new Set(['Geral', ...turmas, ...MOD_VIDEOS().filter(m => m !== 'Outros'), 'Critérios e planificações', ...extra.filter(Boolean)])];
+}
+function iconeDoc(tipo = '', nome = '') {
+  if (/^image\//.test(tipo) || /\.(jpe?g|png|heic|gif|webp)$/i.test(nome)) return '🖼️';
+  if (/^video\//.test(tipo)) return '🎞️';
+  if (/pdf/.test(tipo) || /\.pdf$/i.test(nome)) return '📕';
+  if (/sheet|excel|csv/.test(tipo) || /\.(xlsx?|xlsm|csv|ods|numbers)$/i.test(nome)) return '📊';
+  if (/presentation|powerpoint/.test(tipo) || /\.(pptx?|odp|key)$/i.test(nome)) return '📽️';
+  if (/word|document|text/.test(tipo) || /\.(docx?|odt|txt|rtf|pages)$/i.test(nome)) return '📝';
+  return '📄';
+}
+function iconeLink(url) {
+  const u = String(url);
+  if (/docs\.google\.com\/spreadsheets/.test(u)) return '📊';
+  if (/docs\.google\.com\/presentation/.test(u)) return '📽️';
+  if (/docs\.google\.com\/forms|forms\.gle/.test(u)) return '📋';
+  if (/docs\.google\.com\/document/.test(u)) return '📝';
+  if (/\.pdf(\?|#|$)/i.test(u)) return '📕';
+  return '🔗';
+}
+function nomeTipoFich(f) {
+  const ext = (String(f.nome || '').match(/\.([^.]+)$/) || [])[1];
+  if (/^image\//.test(f.tipo || '')) return 'Foto';
+  if (/^video\//.test(f.tipo || '')) return 'Vídeo';
+  return ext ? ext.toUpperCase() : 'Ficheiro';
+}
+function ficheiroDe(f) {
+  const nome = f.nome || ((f.titulo || 'documento').replace(/[\\/:*?"<>|]/g, '') + '.' + ((f.tipo || '').split('/')[1] || 'bin'));
+  return new File([f.blob], nome, { type: f.tipo || 'application/octet-stream' });
+}
+function descarregar(blob, nome) {
+  const url = URL.createObjectURL(blob);
+  const ln = document.createElement('a'); ln.href = url; ln.download = nome;
+  document.body.appendChild(ln); ln.click(); ln.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+// Links partilhados no Android chegam pelo sw.js à loja 'docs' (com link: true); passam para D.meusDocs.
+async function recolherLinksRecebidos() {
+  if (!D) return 0;
+  let n = 0;
+  try {
+    for (const x of await FicheirosDoc.listar()) {
+      if (!x.link) continue;
+      if (!(D.meusDocs ||= []).some(d => d.url === x.url && d.mod === PASTA_RECEBIDOS))
+        D.meusDocs.push({ id: novoId('d'), mod: PASTA_RECEBIDOS, titulo: x.titulo || tipoDoc(x.url), nota: '', url: x.url, criado: x.criado || new Date().toISOString() });
+      await FicheirosDoc.apagar(x.id); n++;
+    }
+  } catch (e) { console.error(e); }
+  if (n) guardar();
+  return n;
+}
+function campoPasta(pref, valor, extra = []) {
+  const ops = pastasSugeridas([valor, ...extra]);
+  return `<label for="${pref}-pasta">Pasta</label><select id="${pref}-pasta">${ops.map(o => `<option ${o === valor ? 'selected' : ''}>${esc(o)}</option>`).join('')}<option value="__nova">＋ Nova pasta…</option></select>
+    <input id="${pref}-nova" type="text" placeholder="Nome da nova pasta" hidden>`;
+}
+function ligarCampoPasta(f, pref) {
+  const s = $(`#${pref}-pasta`, f), n = $(`#${pref}-nova`, f);
+  s.onchange = () => { n.hidden = s.value !== '__nova'; if (!n.hidden) n.focus(); };
+  return () => s.value === '__nova' ? (n.value.trim() || 'Geral') : s.value;
+}
+let urlObjetoDoc = null;
+function libertarDoc() { if (urlObjetoDoc) { URL.revokeObjectURL(urlObjetoDoc); urlObjetoDoc = null; } }
+async function abrirDocFicheiro(id) {
+  const f = await FicheirosDoc.ler(id); if (!f) return;
+  libertarDoc(); urlObjetoDoc = URL.createObjectURL(f.blob);
+  const tipo = f.tipo || '', ehPdf = /pdf/.test(tipo) || /\.pdf$/i.test(f.nome || '');
+  const prev = /^image\//.test(tipo) ? `<img class="doc-prev" src="${urlObjetoDoc}" alt="${esc(f.titulo)}">`
+    : /^video\//.test(tipo) ? `<video class="vid-leitor" src="${urlObjetoDoc}" controls playsinline></video>`
+    : ehPdf ? `<iframe class="doc-pdf" src="${urlObjetoDoc}" title="${esc(f.titulo)}"></iframe>` : '';
+  const fx = ficheiroDe(f);
+  let podeEnviar = false; try { podeEnviar = !!navigator.canShare?.({ files: [fx] }); } catch { }
+  const fl = abrirFolha(`<div class="forte">${esc(f.titulo)}</div><div class="peq">${esc(f.nome || '')} · ${tamanho(f.tam || 0)} · pasta ${esc(pastaDe(f))}</div>${prev}
+    ${prev ? '' : `<p class="peq">Este tipo de ficheiro não se pré-visualiza aqui. ${podeEnviar ? 'Usa "Enviar…" para o abrir noutra app (Word, Excel, Drive…).' : 'Usa "Abrir" ou "Descarregar".'}</p>`}
+    <div class="botoes">${podeEnviar ? '<button class="prim" id="dc-enviar">Enviar…</button>' : ''}<a class="botao ${podeEnviar ? '' : 'prim'}" href="${urlObjetoDoc}" target="_blank" rel="noopener">Abrir</a>
+      <button id="dc-desc">Descarregar</button><button id="dc-fechar">Fechar</button></div>
+    ${podeEnviar ? '<p class="peq">"Enviar…" abre a folha de partilha: Classroom, Gmail, Drive, Guardar em Ficheiros, ou abrir noutra app.</p>' : ''}`);
+  if (prev) fl.firstElementChild.classList.add('painel-video');
+  const be = $('#dc-enviar', fl); if (be) be.onclick = () => navigator.share({ files: [fx], title: f.titulo }).catch(() => {});
+  $('#dc-desc', fl).onclick = () => descarregar(f.blob, fx.name);
+  $('#dc-fechar', fl).onclick = () => { fecharFolha(); libertarDoc(); };
+}
+// Guarda ficheiros escolhidos (input type=file) na loja 'docs'. depois() redesenha o ecrã.
+function adicionarFicheirosDoc(lista, pastaInicial, depois) {
+  lista = [...lista]; if (!lista.length) return;
+  const total = lista.reduce((n, x) => n + x.size, 0), um = lista.length === 1;
+  const agora = new Date().toLocaleString('pt-PT', { dateStyle: 'short', timeStyle: 'short' });
+  const tituloDe = x => /^(image|img_|pxl_|photo|foto|dsc)/i.test(x.name) && /^image\//.test(x.type) ? `Foto ${agora}` : semExt(x.name);
+  const f = abrirFolha(`<div class="forte">Guardar ${um ? 'documento' : lista.length + ' documentos'} no aparelho</div>
+    <p class="peq">${lista.slice(0, 8).map(x => `${esc(x.name)} · ${tamanho(x.size)}`).join('<br>')}${lista.length > 8 ? `<br>… e mais ${lista.length - 8}` : ''}</p>
+    ${um ? `<label for="ad-tit">Título</label><input id="ad-tit" type="text" value="${esc(tituloDe(lista[0]))}">` : ''}
+    ${campoPasta('ad', pastaInicial || 'Geral')}
+    <p class="peq">Ficam guardados só neste aparelho e abrem sem internet. Não vão na cópia de segurança dos dados: em Docs, "Guardar todos" copia-os para a Drive ou para Ficheiros.${total > 200e6 ? ' <b>São ficheiros grandes: podem ocupar muito espaço.</b>' : ''}</p>
+    <p class="peq" id="ad-msg"></p><div class="botoes"><button id="nao">Cancelar</button><button class="prim" id="sim">Guardar</button></div>`);
+  const pasta = ligarCampoPasta(f, 'ad');
+  $('#nao', f).onclick = fecharFolha;
+  $('#sim', f).onclick = async () => {
+    $('#sim', f).disabled = true; $('#ad-msg', f).textContent = 'A guardar…';
+    try {
+      const p = pasta(), criado = new Date().toISOString();
+      for (const [i, x] of lista.entries())
+        await FicheirosDoc.pôr({ id: novoId('x'), pasta: p, titulo: (um && $('#ad-tit', f).value.trim()) || tituloDe(x), nome: x.name, tipo: x.type || '', tam: x.size, blob: x, criado: new Date(Date.parse(criado) + i).toISOString() });
+      protegerArmazenamento(); fecharFolha(); depois?.();
+    } catch (err) { $('#sim', f).disabled = false; $('#ad-msg', f).textContent = 'Não foi possível guardar (falta de espaço?): ' + err.message; }
+  };
+}
+function juntarLinkDoc(pastaInicial, depois) {
+  const f = abrirFolha(`<div class="forte">Guardar o link de um documento</div>
+    <label for="lkd-url">Link</label><input id="lkd-url" type="url" placeholder="https://drive.google.com/…" autocomplete="off">
+    <label for="lkd-tit">Título</label><input id="lkd-tit" type="text" placeholder="Ex.: Regulamento do Corta-Mato">
+    <label for="lkd-nota">Texto para os alunos (opcional)</label><input id="lkd-nota" type="text" placeholder="Ex.: Lê antes da próxima aula">
+    ${campoPasta('lkd', pastaInicial || 'Geral')}
+    <p class="peq">No Drive: Partilhar › Copiar link. O documento continua no Drive (sempre atualizado) e precisa de internet para abrir. Os links vão nas cópias de segurança.</p>
+    <p class="peq" id="lkd-msg"></p><div class="botoes"><button id="nao">Cancelar</button><button class="prim" id="sim">Guardar</button></div>`);
+  const pasta = ligarCampoPasta(f, 'lkd');
+  $('#nao', f).onclick = fecharFolha;
+  $('#sim', f).onclick = () => {
+    const url = $('#lkd-url', f).value.trim();
+    if (!/^https?:\/\/\S+$/i.test(url)) { $('#lkd-msg', f).textContent = 'Escreve um endereço completo, começado por https://'; return; }
+    (D.meusDocs ||= []).push({ id: novoId('d'), mod: pasta(), titulo: $('#lkd-tit', f).value.trim() || tipoDoc(url), nota: $('#lkd-nota', f).value.trim(), url, criado: new Date().toISOString() });
+    guardar(); fecharFolha(); depois?.();
+  };
+  setTimeout(() => $('#lkd-url', f)?.focus(), 50);
+}
+async function opcoesDoc(k, id, depois, extraPastas) {
+  const ehF = k === 'f';
+  const x = ehF ? await FicheirosDoc.ler(id) : (D.meusDocs || []).find(d => d.id === id); if (!x) return;
+  const f = abrirFolha(`<div class="forte">Editar</div>
+    <label for="op-tit">Título</label><input id="op-tit" type="text" value="${esc(x.titulo)}">
+    ${ehF ? '' : `<label for="op-url">Link</label><input id="op-url" type="url" value="${esc(x.url)}">
+      <label for="op-nota">Texto para os alunos (opcional)</label><input id="op-nota" type="text" value="${esc(x.nota || '')}">`}
+    ${campoPasta('op', pastaDe(x), extraPastas)}
+    <p class="peq" id="op-msg"></p>
+    <div class="botoes"><button class="perigo" id="op-apagar">Apagar</button><button id="nao">Cancelar</button><button class="prim" id="sim">Guardar</button></div>`);
+  const pasta = ligarCampoPasta(f, 'op');
+  $('#nao', f).onclick = fecharFolha;
+  $('#sim', f).onclick = async () => {
+    const titulo = $('#op-tit', f).value.trim() || x.titulo;
+    if (ehF) { await FicheirosDoc.pôr({ ...x, titulo, pasta: pasta() }); }
+    else {
+      const url = $('#op-url', f).value.trim();
+      if (!/^https?:\/\/\S+$/i.test(url)) { $('#op-msg', f).textContent = 'Escreve um endereço completo, começado por https://'; return; }
+      Object.assign(x, { titulo, url, nota: $('#op-nota', f).value.trim(), mod: pasta() }); guardar();
+    }
+    fecharFolha(); depois?.();
+  };
+  $('#op-apagar', f).onclick = () => confirmar(ehF ? 'Apagar este ficheiro do aparelho? Não pode ser recuperado (a não ser que o tenhas guardado noutro sítio).' : 'Apagar este link da lista? (O documento no Drive não é apagado.)', async () => {
+    if (ehF) await FicheirosDoc.apagar(id);
+    else { D.meusDocs = D.meusDocs.filter(d => d.id !== id); (D.docsApagados ||= []).push(id); guardar(); }
+    depois?.();
+  });
+}
+async function guardarTodosDocs(fich, msg) {
+  if (!fich.length) return;
+  const files = fich.map(ficheiroDe);
+  try {
+    if (navigator.canShare?.({ files })) { await navigator.share({ files, title: 'Docs do Caderno EF' }); return; }
+  } catch (e) { if (e.name === 'AbortError') return; }
+  msg.textContent = `A descarregar ${files.length} ficheiros…`;
+  files.forEach((fx, i) => setTimeout(() => descarregar(fx, fx.name), i * 500));
+}
+function ecraDocs(ecra, pasta) {
+  definirTopo(pasta ? `Docs · ${pasta}` : 'Docs', !!pasta);
+  const entrada = `<div class="cartao"><div class="botoes doc-acoes">
+      <label class="botao">📷 Fotos<input type="file" id="docs-fotos" accept="image/*,video/*" multiple hidden></label>
+      <label class="botao">📄 Ficheiros<input type="file" id="docs-fich" multiple hidden></label>
+      <button id="docs-link">🔗 Link do Drive</button></div>
+    <p class="peq">"Ficheiros" abre a app Ficheiros do telemóvel, onde estão o Google Drive e os anexos de emails que guardaste. Fica uma cópia no aparelho, que abre sem internet. Com "Link" o documento fica no Drive.</p></div>`;
+  ecra.innerHTML = pasta ? `${entrada}<div id="docs-lista"><p class="peq">A carregar…</p></div>`
+    : `${entrada}
+    <details class="cartao ajuda"><summary class="forte">Como trazer documentos do Drive, das fotos e dos emails</summary>
+      <p class="peq"><b>Fotos:</b> toca em "Fotos" e escolhe uma ou várias (ou tira uma foto na hora).</p>
+      <p class="peq"><b>Google Drive:</b> toca em "Ficheiros" › Procurar › Drive. No iPhone, se o Drive não aparecer: Procurar › ⋯ › Editar e ativa o Drive (precisa da app Google Drive instalada). Se preferires que o documento fique só no Drive, sempre atualizado, usa "Link do Drive" (no Drive: Partilhar › Copiar link).</p>
+      <p class="peq"><b>Anexos de emails no iPhone:</b> na app Mail, toca sem largar no anexo › Guardar em Ficheiros. Na app Gmail, abre o anexo › botão Partilhar › Guardar em Ficheiros (ou "Guardar na Drive"). Depois, aqui, toca em "Ficheiros" e escolhe-o.</p>
+      <p class="peq"><b>No Android</b>, com a app instalada, podes partilhar diretamente: no Gmail, Drive ou Galeria toca em Partilhar › Caderno EF, e o ficheiro entra na pasta "${PASTA_RECEBIDOS}". O iPhone não deixa as apps web aparecerem na folha de partilha, por isso aí usa "Guardar em Ficheiros".</p>
+      <p class="peq"><b>Cópias:</b> os ficheiros ficam só neste aparelho e não vão na cópia de segurança dos dados. De vez em quando usa "Guardar todos" (em baixo) para os copiar para a Drive ou para Ficheiros. Os links vão nas cópias.</p>
+    </details>
+    <input id="docs-procura" type="search" placeholder="Procurar nos documentos" value="${esc(ecraDocs.filtro || '')}" autocomplete="off">
+    <div id="docs-lista"><p class="peq">A carregar…</p></div>`;
+  let ficheiros = [], pastasUsadas = [];
+  const linhaHtml = (it, comPasta) => `<div class="aluno"><button class="vid-mini doc-mini" data-abrir="${it.k}:${esc(it.id)}" aria-label="Abrir"><span>${it.ic}</span></button>
+    <div class="nome doc-nome" data-abrir="${it.k}:${esc(it.id)}" role="button" tabindex="0"><b>${esc(it.titulo)}</b><small style="color:var(--suave)">${esc(it.sub)}${comPasta ? ` · 📁 ${esc(it.pasta)}` : ''}</small></div>
+    ${it.k === 'l' ? iconeClassroom(it.url, it.titulo, it.nota || it.titulo) : ''}<button data-mais="${it.k}:${esc(it.id)}" aria-label="Editar ou apagar">⋯</button></div>`;
+  const desenhar = async () => {
+    await recolherLinksRecebidos();
+    try { ficheiros = (await FicheirosDoc.listar()).filter(x => !x.link); } catch (e) { ficheiros = []; console.error(e); }
+    const itens = [
+      ...ficheiros.map(x => ({ k: 'f', id: x.id, pasta: pastaDe(x), titulo: x.titulo, sub: `${nomeTipoFich(x)} · ${tamanho(x.tam || 0)} · no aparelho`, ic: iconeDoc(x.tipo, x.nome), quando: x.criado || '' })),
+      ...(D.meusDocs || []).map(d => ({ k: 'l', id: d.id, pasta: pastaDe(d), titulo: d.titulo, sub: `${tipoDoc(d.url)}${d.nota ? ` · ${d.nota}` : ''}`, ic: iconeLink(d.url), quando: d.criado || '', url: d.url, nota: d.nota })),
+    ].sort((a, b) => b.quando.localeCompare(a.quando));
+    pastasUsadas = [...new Set(itens.map(i => i.pasta))];
+    const el = $('#docs-lista'); if (!el) return;
+    if (pasta) {
+      const l = itens.filter(i => i.pasta === pasta);
+      el.innerHTML = `<div class="cartao">${l.length ? l.map(i => linhaHtml(i, false)).join('') : '<p class="peq">Esta pasta está vazia. Junta fotos, ficheiros ou links com os botões de cima.</p>'}</div>`;
+      return;
+    }
+    const filtro = (ecraDocs.filtro || '').trim().toLowerCase();
+    if (filtro) {
+      const l = itens.filter(i => `${i.titulo} ${i.sub} ${i.pasta}`.toLowerCase().includes(filtro));
+      el.innerHTML = `<div class="cartao">${l.length ? l.map(i => linhaHtml(i, true)).join('') : '<p class="peq">Nada encontrado.</p>'}</div>`;
+      return;
+    }
+    if (!itens.length) { el.innerHTML = '<div class="cartao peq">Ainda não tens documentos. Começa por juntar uma foto, um ficheiro ou um link do Drive.</div>'; return; }
+    const ordem = [PASTA_RECEBIDOS, ...pastasSugeridas()];
+    const pastas = [...pastasUsadas].sort((a, b) => ((ordem.indexOf(a) + 1 || 999) - (ordem.indexOf(b) + 1 || 999)) || a.localeCompare(b, 'pt'));
+    let h = '<h2>Pastas</h2>' + pastas.map(p => {
+      const l = itens.filter(i => i.pasta === p), nf = l.filter(i => i.k === 'f').length, nl = l.length - nf;
+      return `<a class="cartao linha" href="#/docs/${encodeURIComponent(p)}"><span class="doc-pasta">📁</span><div class="cresce"><div class="forte">${esc(p)}</div>
+        <div class="peq">${[nf ? `${nf} ${nf === 1 ? 'ficheiro' : 'ficheiros'}` : '', nl ? `${nl} ${nl === 1 ? 'link' : 'links'}` : ''].filter(Boolean).join(' · ')}</div></div><span class="peq">›</span></a>`;
+    }).join('');
+    h += `<h2>Recentes</h2><div class="cartao">${itens.slice(0, 5).map(i => linhaHtml(i, true)).join('')}</div>`;
+    const ocupado = ficheiros.reduce((n, x) => n + (x.tam || 0), 0);
+    h += `<h2>Espaço e cópias</h2><div class="cartao"><p class="peq">${ficheiros.length} ${ficheiros.length === 1 ? 'ficheiro ocupa' : 'ficheiros ocupam'} ${ficheiros.length ? tamanho(ocupado) : '0 MB'} neste aparelho.<span id="docs-quota"></span></p>
+      ${ficheiros.length ? `<div class="botoes"><button id="docs-todos">Guardar todos…</button></div><p class="peq">Envia todos os ficheiros de uma vez para a Drive ou para Ficheiros (no computador, descarrega-os). Faz isto de vez em quando: se o telemóvel se perder, a cópia de segurança dos dados não leva os ficheiros.</p>` : ''}
+      <p class="peq" id="docs-msg"></p></div>`;
+    el.innerHTML = h;
+    navigator.storage?.estimate?.().then(e => { const q = $('#docs-quota'); if (q && e.quota) q.textContent = ` Espaço livre para a app: cerca de ${tamanho(Math.max(0, e.quota - e.usage))}.`; }).catch(() => {});
+  };
+  desenhar();
+  const procura = $('#docs-procura');
+  if (procura) procura.oninput = () => { ecraDocs.filtro = procura.value; desenhar(); };
+  ecra.onchange = e => {
+    if (!['docs-fotos', 'docs-fich'].includes(e.target.id)) return;
+    const l = [...e.target.files]; e.target.value = '';
+    adicionarFicheirosDoc(l, pasta || 'Geral', desenhar);
+  };
+  ecra.onclick = async e => {
+    if (e.target.closest('a')) return;
+    const b = e.target.closest('[data-abrir], [data-mais], #docs-link, #docs-todos'); if (!b) return;
+    if (b.id === 'docs-link') return juntarLinkDoc(pasta || 'Geral', desenhar);
+    if (b.id === 'docs-todos') return guardarTodosDocs(ficheiros, $('#docs-msg'));
+    const [k, id] = (b.dataset.abrir || b.dataset.mais).split(/:(.*)/s);
+    if (b.dataset.mais) return opcoesDoc(k, id, desenhar, pastasUsadas);
+    if (k === 'f') return abrirDocFicheiro(id);
+    const d = (D.meusDocs || []).find(x => x.id === id); if (d) window.open(d.url, '_blank', 'noopener');
+  };
+  ecra.onkeydown = e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-abrir]')) { e.preventDefault(); e.target.click(); } };
 }
 
 /* ---------- testes de conhecimentos ---------- */
@@ -1926,6 +2234,7 @@ const fimAbertura = abertura();
   protegerArmazenamento();
   try { await Copias.diaria(); } catch (e) { console.error(e); }
   if (preencherAulasPassadas()) guardar();
+  await recolherLinksRecebidos();
   encaminhar();
   fimAbertura();
   document.addEventListener('visibilitychange', () => {
