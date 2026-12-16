@@ -2,7 +2,7 @@
 /* Caderno EF: app de registo do professor de Educação Física.
    Os dados ficam só neste dispositivo (IndexedDB). Cópias de segurança em ficheiro JSON. */
 
-const VERSAO_APP = '0.14.0';
+const VERSAO_APP = '0.14.1';
 const DIAS_AUTO = 14; // aulas com mais de 2 semanas ficam registadas automaticamente
 const DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -1149,16 +1149,36 @@ const miniatura = id => `https://i.ytimg.com/vi/${id}/mqdefault.jpg`;
    Abre o Classroom no browser com a conta do professor, que escolhe a turma e o tipo de publicação.
    A app não usa a API do Classroom nem guarda nenhuma conta. */
 const ICONE_CLASSROOM = 'https://www.gstatic.com/classroom/logo_square_48.svg';
-function urlClassroom(url, titulo, texto) {
-  const q = new URLSearchParams({ url });
-  if (titulo) q.set('title', titulo);
-  if (texto) q.set('body', texto);
-  return `https://classroom.google.com/share?${q}`;
-}
+// Só o parâmetro url está documentado para o link direto; title/body faziam o Classroom perder o anexo.
+const urlClassroom = url => `https://classroom.google.com/share?url=${encodeURIComponent(url)}`;
+const dadosClassroom = (url, titulo, texto) => `href="${esc(urlClassroom(url))}" target="_blank" rel="noopener" data-cr-url="${esc(url)}" data-cr-tit="${esc(titulo || '')}" data-cr-txt="${esc(texto || '')}"`;
 const botaoClassroom = (url, titulo, texto, rotulo = 'Partilhar no Classroom') =>
-  `<a class="botao btn-classroom" href="${esc(urlClassroom(url, titulo, texto))}" target="_blank" rel="noopener" title="Partilhar no Google Classroom"><img src="${ICONE_CLASSROOM}" alt="" onerror="this.remove()">${rotulo ? `<span>${esc(rotulo)}</span>` : ''}</a>`;
+  `<a class="botao btn-classroom" ${dadosClassroom(url, titulo, texto)} title="Partilhar no Google Classroom"><img src="${ICONE_CLASSROOM}" alt="" onerror="this.remove()">${rotulo ? `<span>${esc(rotulo)}</span>` : ''}</a>`;
 const iconeClassroom = (url, titulo, texto) =>
-  `<a class="btn-classroom so-icone" href="${esc(urlClassroom(url, titulo, texto))}" target="_blank" rel="noopener" aria-label="Partilhar no Google Classroom" title="Partilhar no Google Classroom"><img src="${ICONE_CLASSROOM}" alt="Classroom" onerror="this.replaceWith('Classroom')"></a>`;
+  `<a class="btn-classroom so-icone" ${dadosClassroom(url, titulo, texto)} aria-label="Partilhar no Google Classroom" title="Partilhar no Google Classroom"><img src="${ICONE_CLASSROOM}" alt="Classroom" onerror="this.replaceWith('Classroom')"></a>`;
+/* No telemóvel o link classroom.google.com abre a app do Classroom, que ignora o link partilhado.
+   Por isso, em ecrãs táteis com folha de partilha, enviamos o link pela folha de partilha do sistema
+   (escolher "Classroom"); no computador abre o diálogo oficial no browser. */
+const ehTelemovel = () => !!navigator.share && matchMedia('(pointer: coarse)').matches;
+document.addEventListener('click', e => {
+  const a = e.target.closest('a.btn-classroom'); if (!a) return;
+  const { crUrl: url, crTit: titulo, crTxt: texto } = a.dataset;
+  e.preventDefault(); e.stopPropagation();
+  const f = abrirFolha(`<div class="forte">Partilhar no Classroom</div>
+    <p class="peq"><b>${esc(titulo || url)}</b></p>
+    ${ehTelemovel() ? `<button class="prim" id="cr-app" style="width:100%">Partilhar com a app Classroom…</button>
+      <p class="peq">Abre a folha de partilha: escolhe <b>Classroom</b>, depois a turma. O link vai como anexo.</p>` : ''}
+    <a class="botao ${ehTelemovel() ? '' : 'prim'}" id="cr-web" href="${esc(urlClassroom(url))}" target="_blank" rel="noopener" style="display:block;text-align:center">Abrir o Classroom no browser</a>
+    <p class="peq">No browser: escolhe a turma e o tipo (material, trabalho, aviso). O link aparece como anexo; o texto escreves lá.</p>
+    ${texto ? `<label for="cr-txt">Texto sugerido</label><textarea id="cr-txt" rows="3" readonly>${esc(texto)}</textarea>` : ''}
+    <div class="botoes"><button id="cr-copiar">Copiar link e texto</button><button id="cr-fechar">Fechar</button></div><p class="peq" id="cr-msg"></p>`);
+  $('#cr-fechar', f).onclick = fecharFolha;
+  $('#cr-web', f).addEventListener('click', () => setTimeout(fecharFolha, 300));
+  $('#cr-copiar', f).onclick = () => navigator.clipboard?.writeText([texto, url].filter(Boolean).join('\n'))
+    .then(() => { $('#cr-msg', f).textContent = 'Copiado. Cola no Classroom.'; }, () => { $('#cr-msg', f).textContent = url; });
+  const ba = $('#cr-app', f);
+  if (ba) ba.onclick = () => navigator.share({ url, title: titulo || undefined }).then(fecharFolha).catch(() => {});
+}, true);
 const hostDe = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return u; } };
 function tipoDoc(url) {
   const h = hostDe(url), u = String(url);

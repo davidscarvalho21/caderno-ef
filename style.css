@@ -161,3 +161,4 @@ a.botao { text-decoration: none; display: inline-block; }
 .btn-classroom.so-icone img { width: 24px; height: 24px; }
 .doc-mini { width: 40px; background: #e9f0fa; }
 .doc-mini span { background: none; color: inherit; }
+.botao.prim { background: var(--verde); color: #fff; border-color: var(--verde); }
