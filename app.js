@@ -2,7 +2,7 @@
 /* Caderno EF: app de registo do professor de Educação Física.
    Os dados ficam só neste dispositivo (IndexedDB). Cópias de segurança em ficheiro JSON. */
 
-const VERSAO_APP = '0.18';
+const VERSAO_APP = '0.18.1';
 const DIAS_AUTO = 14; // aulas com mais de 2 semanas ficam registadas automaticamente
 const DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -396,6 +396,24 @@ function normalizar(x) {
       const sai = (t.aulas || []).filter(a => a.data > ANO_INICIAL.fim9 && !Object.values(t.presencas?.[a.data] || {}).some(r => r.e || r.oc || r.nota)).map(a => a.data);
       t.aulas = t.aulas.filter(a => !sai.includes(a.data));
       for (const d of sai) { delete t.presencas?.[d]; x.mt[`a|${t.id}|${d}`] = Date.now(); }
+    }
+  }
+  /* correção única (v0.18.1): as grelhas Excel de algumas turmas tinham o Natal a começar a 16/12 e aulas em dias sem aulas
+     (1 de janeiro, conselhos de turma de 27 a 29/01). Pelo calendário escolar 2026/27 o Natal começa a 21/12:
+     entram as aulas do horário de 16 a 18/12 que faltam e saem as aulas sem registos em dias sem aulas. */
+  if (!x.config.natal2026corrigido) {
+    x.config.natal2026corrigido = true; x.mt ||= {};
+    const semA = x.anos[ANO_INICIAL.id]?.semAulas || SEM_AULAS;
+    const livre = d => semA.some(([i, f]) => d >= i && d <= f);
+    for (const t of x.turmas) {
+      if ((t.ano || ano0) !== ANO_INICIAL.id) continue;
+      t.aulas ||= [];
+      const sai = t.aulas.filter(a => livre(a.data) && !Object.values(t.presencas?.[a.data] || {}).some(r => r.e || r.oc || r.nota)).map(a => a.data);
+      t.aulas = t.aulas.filter(a => !sai.includes(a.data));
+      for (const d of sai) { delete t.presencas?.[d]; x.mt[`a|${t.id}|${d}`] = Date.now(); }
+      const dias = new Set((t.horario || []).map(h => h.dia));
+      for (const d of ['2026-12-16', '2026-12-17', '2026-12-18'])
+        if (dias.has(data(d).getDay()) && !t.aulas.some(a => a.data === d) && !livre(d)) { t.aulas.push({ data: d, sem: 1 }); x.mt[`a|${t.id}|${d}`] = Date.now(); }
     }
   }
   for (const t of x.turmas) {
